@@ -92,12 +92,14 @@ TASKS = {
     "b1v2p": (P / "b1-riceball-microwave-v2-30hz-p-276ceb9/data", None, "g1"),  # HF b1-riceball-microwave-expert-v2-30hz @276ceb91
     "a14cr5": (P / "a14-screw-bulb-cropped-v5-33beae7/data", None, "h2p"),  # HF a14-screw-bulb @33beae7c
     "a17cr4": (P / "a17-unscrew-bottle-cropped-v4-f710531/data", None, "h2"),
+    "a15v3": (P / "a15-hitting-nail-v3-139187e/data", None, "h2"),  # 2026-11-29 user: tail task a15v3 (HF a15-hitting-nail @139187e6, 3-factor stall trim, all 150 episodes, head + chest)
     "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None, "g1cmd"),  # 2026-11-28: B7 green v3 (three-factor stall trim, HF @81b2982b), commanded hands  # HF a17-unscrew-bottle @f7105314
     # 2026-11-28 FM-DiT v1 58000-base plan: commanded hands (layout g1cmd)
     "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None, "g1cmd"),  # B6 v7 three-factor stall trim (HF b6-pedal-bin @64e19a4d), 542 ep
     "b7bv2c": (P / "b7-black-clothes-hamper-v2-c1ed7a8/data", None, "g1cmd"),  # B7 black v2 three-factor stall trim (HF @c1ed7a83), 107 ep
     "b8c": (P / "b8-table-wipe-v1-3b2e618/data", None, "g1cmd"),  # B8 / A23 table wipe (HF b8-table-wipe-expert-v1 @3b2e618)
     "a10v3c": (P / "a10-trolley-push-v3-6e410c5/data", None, "g1cmd"),  # A10 trolley push v3 (@6e410c5), 148 ep
+    "c6v2": (P / "c6-bathroom-door-fetch-v2-4d1182b/data", None, "g1cmd"),  # 2026-11-29 user: tail task c6v2 (HF c6-bathroom-door-fetch-expert-v1 @4d1182b2, 3-factor stall trim, commanded hands)
     "a15": (P / "a15-hitting-nail-cr-24893c3/data", None, "h2"),  # 2026-11-28 user: new task a15 (HF a15-hitting-nail @24893c37, A29 three-frame trim, all episodes)
     "a19": (P / "a19-screw-bottle-cr-d5278b4/data", None, "h2"),  # 2026-11-28 user: new task a19 (HF a19-screw-bottle @d5278b46, A29 three-frame trim, all episodes)
     "a18cr4": (P / "a18-pour-water-cropped-v4-73fd522/data", None, "h2"),  # HF a18-pour-water @73fd5225
