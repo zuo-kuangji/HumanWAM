@@ -258,6 +258,7 @@ models:
       - {task: b5, hf: ode/b5-chair-push/b512/step-005000, inloop_nmse_5000: 0.0259}
       - {task: b5ss, hf: ode/b5-chair-push-standing-start/b512/step-005000, inloop_nmse_5000: 0.0378}
       - {task: b8, hf: ode/b8-table-wipe/b512/step-005000, inloop_nmse_5000: 0.3974}
+      - {task: b7gv3c, hf: ode/b7-green-clothes-hamper/b512-v3-cmd/step-007000, hf_commit: 098f6131, steps: 7000, contract: g1_sonic_cmd, data: "b7-green-clothes-hamper@1abfa3fd (v3 three-frame trim; trained from the @81b2982b download, data byte-identical)", note: "user 2026-11-29: ODE B7 green already works (plain 48/50); not retrained after the revision change"}
       - {task: basketv2, hf: ode/a20-basket-transfer/b512-trimv2-pure/step-005000, inloop_nmse_5000: 0.2034}
   fm_dit_v2:                     # FLASH-Policy's own FM-DiT (user 2026-11-25); hb_baselines evaluation/baselines/fm_dit_v2.py (Humanoid_benchmark bai 3eb27c92)
     seed: 42                     # upstream FLASH-Policy default_train.yaml training_params.seed

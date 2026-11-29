@@ -252,6 +252,7 @@ G=<root of eval-action-mse> <hb-baselines env>/bin/python -I evaluation/baseline
 - **上传**：公开仓库 `humanoid-benchmark/ode`，`<task-dir>/b512-<ver>/step-XXXXXX/`，`hb_baselines/1` 格式；B6 在 `b6-pedal-bin/b512-v6/`。每个任务只传最后一个 checkpoint（见「步数与存档」）。
 
 - **A800 15 个任务（2026-11-27）**：Humanoid_benchmark bai `d2096858`，种子 42，batch 512，5000 步从头训，存 6 个均匀点，A800 单卡任务池（`policies-20261109/hb_small/small_pool.sh`）。HF `ode/<任务目录>/<子目录>/step-005000/` 只传最后一个，ode @`78e21eec`，目录名和 FLASH 仓库同一数据的目录一致（新剪裁 6 个为 `b512-trim3f`）；B6 的 `b512-v6` 是历史名不改。每个运行和第 5000 步训练中 MSE 见 protocol.yaml `models.ode_mlp.runs_a800`。C6、B6、B7 等新剪裁后再训。
+- **B7 绿 v3 学指令手（b7gv3c，2026-11-28）**：7000 步，contract `g1_sonic_cmd`。数据登记为 `b7-green-clothes-hamper` @`1abfa3fd`，训练时下载的是 @`81b2982b`，两者数据完全相同。HF `ode/b7-green-clothes-hamper/b512-v3-cmd/step-007000/`，ode @`098f6131`。用户 11-29：「ODE在B7绿上已经有很好的结果了，不需要重新训了」，普通评估 48/50。
 
 ### 4.8 FM-DiT v2（2026-11-25 用户接入，FLASH-Policy 自带的 FM-DiT）
 
