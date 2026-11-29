@@ -58,6 +58,7 @@ TASKS = {  # task -> (source dataset, episode limit, robot layout)
     "a7v3": (P / "a7-cabinet-close-v3-c2e15b0/data", None, "g1"),  # HF a7-cabinet-close-expert-v3 @c2e15b0, all 100 episodes, measured hands (user 2026-11-15)
     "b6v6": (P / "b6-pedal-bin-v6-ad2f5bf/data", None, "g1"),  # HF b6-pedal-bin @ad2f5bf0 (v6 at the repo root), all 542 episodes (user 2026-11-15)
     "b6v6p": (P / "b6-pedal-bin-v6-ad2f5bf/data", None, "g1"),  # 2026-11-23 user: pure v6 from the base model, all 542 (exception to the first-500 rule)
+    "b5c": (P / "b5-chair-push-v1-b85b7e9/data", None, "g1"),  # 2026-11-29 user: B5 full data (HF @b85b7e9f), commanded hands (layout g1cmd), Psi-Zero A22 continuation
     "b5": (P / "b5-chair-push-v1-b85b7e9/data", None, "g1"),  # HF b5-chair-push-expert-v1 @b85b7e9, all 100 episodes (user 2026-11-15)
     "a3v4": (P / "a3-fridge-open-v4-6393d4a/data", None, "g1"),  # HF a3-fridge-open-expert-v4 @6393d4a, all 125 episodes (user 2026-11-15: v4 replaces v3)
     "a7v4": (P / "a7-cabinet-close-v4-90cc2b5/data", None, "g1"),  # HF a7-cabinet-close-expert-v4 @90cc2b5, all 100 episodes (user 2026-11-15: v4 replaces v3)
@@ -107,6 +108,7 @@ BODY = ["left_hip_pitch_joint", "left_hip_roll_joint", "left_hip_yaw_joint", "le
 STATE, TOKEN, LH, RH, GRAV = ("observation.state", "action.motion_token", "observation.inspire_left_hand_state",
                               "observation.inspire_right_hand_state", "observation.projected_gravity")
 BT, HANDS = "action.body_target", "action.hands"
+LHC, RHC = "teleop.inspire_left_hand_cmd", "teleop.inspire_right_hand_cmd"  # 2026-11-29: commanded hands (owner rule 11-27)
 PLANNER = "action.planner"  # 2026-11-14 H2 guide a14 2.2: the 7-D SONIC planner command (a14 v2)
 # parts = (column, start, end); a part's width is end - start
 LAYOUTS = {
@@ -130,6 +132,10 @@ LAYOUTS = {
                 cams={"head": "observation.images.head", "chest": "observation.images.chest"},
                 default_cams="head,chest"),
 }
+# 2026-11-29 g1cmd: as g1, action hands = the commanded hands (teleop.inspire_*_hand_cmd); state keeps the measured hands
+LAYOUTS["g1cmd"] = dict(LAYOUTS["g1"], action_parts=[(TOKEN, 0, 64), (LHC, 0, 6), (RHC, 0, 6)],
+                        exact_dims={TOKEN: 64, LH: 6, RH: 6, GRAV: 3, LHC: 6, RHC: 6})
+LAYOUT_OF = {"b5c": "g1cmd"}  # task -> layout when it differs from the robot
 SCALARS = ["timestamp", "frame_index", "episode_index", "index", "task_index"]
 TS_TOL = 1e-4  # LeRobotDataset tolerance_s default; check_timestamps_sync raises beyond it
 
@@ -218,7 +224,7 @@ def check_layout(task, robot, L, feats, snames):
 
 def build(task, cams, force, keep_ts):
     src, limit, robot = TASKS[task]
-    L = LAYOUTS[robot]
+    L = LAYOUTS[LAYOUT_OF.get(task, robot)]
     SK, AK, NB = L["state_key"], L["action_key"], L["body_dims"]
     info = json.loads((src / "meta/info.json").read_text())
     feats = info["features"]
@@ -363,7 +369,7 @@ def main():
     for t in a.tasks:
         if t not in TASKS:
             raise SystemExit(f"unknown task {t}; known {list(TASKS)}")
-        L = LAYOUTS[TASKS[t][2]]
+        L = LAYOUTS[LAYOUT_OF.get(t, TASKS[t][2])]
         cams = [c for c in (a.cams or L["default_cams"]).split(",") if c]
         cam0 = L["default_cams"].split(",")[0]
         assert cams and cams[0] == cam0 and set(cams) <= set(L["cams"]), f"{t}: cameras {cams}, cam0 must be {cam0}"

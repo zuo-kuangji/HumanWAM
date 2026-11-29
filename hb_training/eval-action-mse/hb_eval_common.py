@@ -56,10 +56,13 @@ TASKS = {
     "b7greenv2": (P / "b7-green-clothes-hamper-v2-c12757e/data", None, "g1"),
     "b8": (P / "b8-table-wipe-v1-3b2e618/data", None, "g1"),
     "basketv2": (P / "basket-trimv2-c4df4d4/data", None, "g1"),
+    "basketv2c": (P / "basket-trimv2-c4df4d4/data", None, "g1cmd"),  # 2026-11-28: A20 basket v2, commanded hands (FM-DiT continuation)
     "a14v2": (P / "a14-unscrew-bulb-v2-8411a6d/data", None, "h2p"),  # action 82 = hb75 + SONIC planner 7
     # 2026-11-15 evening: v6/v4 datasets (a3v3, a7v3 retired, not registered)
     "b6v6": (P / "b6-pedal-bin-v6-ad2f5bf/data", None, "g1"),  # 542 ep, all used (B6 first-100 rule is v5t7 only)
     "b5": (P / "b5-chair-push-v1-b85b7e9/data", None, "g1"),
+    # 2026-11-28: full B5 chair push (HF @b85b7e9f), commanded hands (ACT / FM-DiT for A22)
+    "b5c": (P / "b5-chair-push-v1-b85b7e9/data", None, "g1cmd"),
     "a3v4": (P / "a3-fridge-open-v4-6393d4a/data", None, "g1"),
     "a7v4": (P / "a7-cabinet-close-v4-90cc2b5/data", None, "g1"),
     # 2026-11-16: B5 standing start (HF b5-chair-push-standing-start-expert-v1 @913f5a16, 100 ep; FastWAM b5ss)
@@ -88,7 +91,13 @@ TASKS = {
     "a7v4p": (P / "a7-cabinet-close-v4p-d3ec805/data", None, "g1"),  # HF a7-cabinet-close-expert-v4 @d3ec8057
     "b1v2p": (P / "b1-riceball-microwave-v2-30hz-p-276ceb9/data", None, "g1"),  # HF b1-riceball-microwave-expert-v2-30hz @276ceb91
     "a14cr5": (P / "a14-screw-bulb-cropped-v5-33beae7/data", None, "h2p"),  # HF a14-screw-bulb @33beae7c
-    "a17cr4": (P / "a17-unscrew-bottle-cropped-v4-f710531/data", None, "h2"),  # HF a17-unscrew-bottle @f7105314
+    "a17cr4": (P / "a17-unscrew-bottle-cropped-v4-f710531/data", None, "h2"),
+    "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None, "g1cmd"),  # 2026-11-28: B7 green v3 (three-factor stall trim, HF @81b2982b), commanded hands  # HF a17-unscrew-bottle @f7105314
+    # 2026-11-28 FM-DiT v1 58000-base plan: commanded hands (layout g1cmd)
+    "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None, "g1cmd"),  # B6 v7 three-factor stall trim (HF b6-pedal-bin @64e19a4d), 542 ep
+    "b7bv2c": (P / "b7-black-clothes-hamper-v2-c1ed7a8/data", None, "g1cmd"),  # B7 black v2 three-factor stall trim (HF @c1ed7a83), 107 ep
+    "b8c": (P / "b8-table-wipe-v1-3b2e618/data", None, "g1cmd"),  # B8 / A23 table wipe (HF b8-table-wipe-expert-v1 @3b2e618)
+    "a10v3c": (P / "a10-trolley-push-v3-6e410c5/data", None, "g1cmd"),  # A10 trolley push v3 (@6e410c5), 148 ep
     "a15": (P / "a15-hitting-nail-cr-24893c3/data", None, "h2"),  # 2026-11-28 user: new task a15 (HF a15-hitting-nail @24893c37, A29 three-frame trim, all episodes)
     "a19": (P / "a19-screw-bottle-cr-d5278b4/data", None, "h2"),  # 2026-11-28 user: new task a19 (HF a19-screw-bottle @d5278b46, A29 three-frame trim, all episodes)
     "a18cr4": (P / "a18-pour-water-cropped-v4-73fd522/data", None, "h2"),  # HF a18-pour-water @73fd5225
@@ -113,6 +122,10 @@ LAYOUTS = {
     "g1": dict(state_dim=44, action_dim=76, cams=("ego_view", "chest"),
                groups={"motion_token": (0, 64), "hands": (64, 76)}),
     # state: observation.state75 (legs12 waist3 arms14 head2 hands22+22) | gravity3 ; action: body_target31 | hands44
+    # 2026-11-28 owner rule 11-27: action = motion_token64 | COMMANDED inspire L6 | R6; past_action history keeps the
+    # measured hands (cache array "history")
+    "g1cmd": dict(state_dim=44, action_dim=76, cams=("ego_view", "chest"),
+                  groups={"motion_token": (0, 64), "hands": (64, 76)}),
     "h2": dict(state_dim=78, action_dim=75, cams=("head", "chest", "wrist"),
                groups={"body_target": (0, 31), "hands": (31, 75)}),
     # 2026-11-15 user: A14 v2 is trained on action82 = body_target31 | hands44 | action.planner7 (SONIC planner
@@ -264,7 +277,7 @@ def run(adapter, task, split, out_path, max_episodes=None, max_queries=None, sav
         for qi, t in enumerate(qts):
             obs = {"episode": ep, "t": int(t), "T": len(action), "state": state[t], "prompt": meta["prompts"][str(int(z["task_index"]))],
                    "images": {c: z[f"img_{c}"][qi] for c in meta["cams"]},
-                   "past_action": action[max(0, t - HORIZON):t],
+                   "past_action": (z["history"] if "history" in z.files else action)[max(0, t - HORIZON):t],
                    "_gt_check": action[t:t + HORIZON]}  # only for adapters' input-pipeline consistency checks
             s = time.time()
             pred = np.asarray(adapter.predict(obs), dtype=np.float64)

@@ -53,7 +53,8 @@ class PsiEval:
         self.cams = [k.split("observation.images.", 1)[-1] for k in cfg.data.transform.repack.image_keys]
         repo = list(cfg.data.train_repo_ids)[0]
         rec = json.loads((Path(cfg.data.root_dir) / repo / "hb-view-receipt.json").read_text())
-        task = E.task_for_source(rec["source"])
+        # 2026-11-29: HB_INLOOP_TASK names the key when one recording has two layouts (b5 measured / b5c commanded hands)
+        task = os.environ.get("HB_INLOOP_TASK") or E.task_for_source(rec["source"])
         if task is None:
             raise LookupError(f"no benchmark task for {rec['source']}")
         split = C.pick_split(task)

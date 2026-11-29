@@ -94,7 +94,7 @@ class InLoop:
                     gt, valid = E.gt_chunk(action, t)
                     self.q.append(dict(episode=int(ep), t=int(t), T=len(action), state=state[t].copy(), prompt=prompt,
                                        images={c: imgs[c][qi].copy() for c in cams}, gt=gt, valid=valid,
-                                       past_action=action[max(0, t - E.HORIZON):t].copy()))
+                                       past_action=(z["history"] if "history" in z.files else action)[max(0, t - E.HORIZON):t].copy()))
         if self.prepare:
             self.prepare(self.q)
         self.ready = True

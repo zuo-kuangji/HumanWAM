@@ -28,14 +28,19 @@ def info_of(task):
 def columns_for(task, info):
     lay = E.TASKS[task][2]
     f = info["features"]
-    if lay == "g1":
+    if lay in ("g1", "g1cmd"):
         names = f["observation.state"]["names"]
         body = [names.index(n) for n in E.G1_BODY]
         for k, d in (("action.motion_token", 64), ("observation.inspire_left_hand_state", 6),
                      ("observation.inspire_right_hand_state", 6), ("observation.projected_gravity", 3)):
             assert f[k]["shape"] == [d], (task, k, f[k]["shape"])
-        return body, ["observation.state", "observation.inspire_left_hand_state", "observation.inspire_right_hand_state",
-                      "observation.projected_gravity", "action.motion_token", "task_index", "frame_index"]
+        cols = ["observation.state", "observation.inspire_left_hand_state", "observation.inspire_right_hand_state",
+                "observation.projected_gravity", "action.motion_token", "task_index", "frame_index"]
+        if lay == "g1cmd":  # 2026-11-28: the commanded hands are the action
+            for k in ("teleop.inspire_left_hand_cmd", "teleop.inspire_right_hand_cmd"):
+                assert f[k]["shape"] == [6], (task, k, f[k]["shape"])
+            cols += ["teleop.inspire_left_hand_cmd", "teleop.inspire_right_hand_cmd"]
+        return body, cols
     names = f["observation.state"]["names"]
     assert len(names) == 75 and names[:31] == f["action.body_target"]["names"] and names[31:] == f["action.hands"]["names"]
     cols = ["observation.state", "observation.projected_gravity", "action.body_target", "action.hands",
@@ -44,6 +49,9 @@ def columns_for(task, info):
         assert f["action.planner"]["shape"] == [7], (task, f["action.planner"]["shape"])
         cols.insert(4, "action.planner")
     return None, cols
+
+
+HISTORY = {}  # g1cmd: (task, ep) -> motion_token | measured hands (the cached past_action)
 
 
 def read_numeric(task, ep):
@@ -57,6 +65,11 @@ def read_numeric(task, ep):
         L, R = a["observation.inspire_left_hand_state"], a["observation.inspire_right_hand_state"]
         state = np.concatenate([a["observation.state"][:, body], L, R, a["observation.projected_gravity"]], -1)
         action = np.concatenate([a["action.motion_token"], L, R], -1)
+        if "teleop.inspire_left_hand_cmd" in a:  # g1cmd: commanded hands as action, measured as history
+            HISTORY[(task, ep)] = action.astype(np.float32)
+            cl, cr = a["teleop.inspire_left_hand_cmd"], a["teleop.inspire_right_hand_cmd"]
+            assert cl.min() >= 0 and cl.max() <= 1 and cr.min() >= 0 and cr.max() <= 1, (task, ep)
+            action = np.concatenate([a["action.motion_token"], cl, cr], -1)
     else:
         state = np.concatenate([a["observation.state"], a["observation.projected_gravity"]], -1)
         action = np.concatenate([a["action.body_target"], a["action.hands"]]
@@ -82,6 +95,8 @@ def build_episode(args):
     state, action, ti = read_numeric(task, ep)
     q = np.asarray(E.queries(len(action)), dtype=np.int64)
     arrs = {"state": state, "action": action, "query_t": q, "task_index": np.int64(ti)}
+    if (task, ep) in HISTORY:
+        arrs["history"] = HISTORY.pop((task, ep))
     for c in cams:
         rel = info["video_path"].format(episode_chunk=ep // int(info["chunks_size"]), video_key=f"observation.images.{c}",
                                         episode_index=ep)
