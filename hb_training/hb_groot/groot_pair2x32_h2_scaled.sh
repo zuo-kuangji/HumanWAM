@@ -16,6 +16,9 @@ case "$RK" in
   0|1) TASK=$1 NR=$RK PORT=$3 ;;
   2|3) TASK=$2 NR=$((RK - 2)) PORT=$4 ;;
 esac
+OV=$G/control/save-override/groot-$TASK  # 2026-11-30 user: keep 60 % / 80 % / last (interval 20 %, keep 3)
+[ -s "$OV" ] && read -r SAVE KEEP SAVE_LIST < "$OV"
+[ -s "$OV" ] && export HB_SAVE_LIST=$(echo "$SAVE_LIST" | tr -d "[] ")  # hb_save_policy.py
 ROOT=$G/groot-runs-2x32/$TASK; OUT=$ROOT/production; LOGD=$ROOT/logs; mkdir -p "$OUT" "$LOGD"
 LOGF=$LOGD/production.log; [ "$NR" = 0 ] || LOGF=$LOGD/production-node-$NR.log
 exec > >(tee -a "$LOGF") 2>&1

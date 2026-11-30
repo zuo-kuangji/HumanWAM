@@ -43,6 +43,13 @@ def receipt(task):
 FIXED_STEPS = int(os.environ.get("HB_FIXED_STEPS", "4000"))
 CKPT_EVERY = 2000
 CKPT_SAVE = os.environ.get("HB_CKPT_SAVE")  # 2026-11-27 big-model rule: first checkpoint at ~80 % (3200 of 4000); unset = old cadence
+try:  # 2026-11-30 user: big models keep 60 % / 80 % / last -> interval 20 % from control/save-override/psi0-<task>
+    import sys as _hbs
+    _hbov = "/mnt/nas/cross/Team/RobotAgent/Personal/baijiaqi/humanoid-benchmark-work/preflight-20261104T1648Z/policies-20261109/control/save-override/psi0-" + (_hbs.argv[2] if len(_hbs.argv) > 2 else "")
+    if os.path.isfile(_hbov):
+        CKPT_SAVE = open(_hbov).read().split()[0]
+except Exception:
+    pass
 
 
 def plan(frames, batch):

@@ -30,6 +30,11 @@ def main() -> None:
         hb_inloop_psi0.install()
     except Exception as e:  # noqa: BLE001 - never block training
         print(f"HB_INLOOP disabled: {e!r}", flush=True)
+    try:  # 2026-11-30 user: checkpoints at ~60 % / ~80 % (rounded to 1000) + last, "best" after half (save-override file)
+        import hb_save_policy_psi0
+        hb_save_policy_psi0.install_psi0()
+    except Exception as e:  # noqa: BLE001 - fallback: the hb_args interval (field 1 of the override file)
+        print(f"HB_SAVE policy NOT installed: {e!r}", flush=True)
 
     entry = os.path.join(psi, "scripts", "train.py")
     sys.argv = [entry, "hb_psi0_config"] + sys.argv[1:]
