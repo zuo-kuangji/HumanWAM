@@ -41,7 +41,7 @@ class FwEval:
         self.cfg = cfg
         ddir = Path(list(cfg.data.train.dataset_dirs)[0])
         iface = json.loads((ddir / "meta/hb_fastwam_interface.json").read_text())
-        task = E.task_for_source(iface["source"])
+        task = os.environ.get("HB_INLOOP_TASK") or E.task_for_source(iface["source"])  # 2026-11-30: b8cmd -> b8c (g1cmd)
         if task is None:
             raise LookupError(f"no benchmark task for {iface['source']}")
         split = C.pick_split(task)
