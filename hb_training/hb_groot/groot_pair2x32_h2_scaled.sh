@@ -11,7 +11,7 @@ H=$(dirname "$(realpath "$0")"); G=$(dirname "$H")
 GR=$G/HumanWAM/third_party/Isaac-GR00T; ENV=$G/envs/groot-py312; CFG=h2_body31_hand44_h16.py
 export HB_BODY_STATE_KEYS=left_leg,right_leg,waist,left_arm,right_arm,head
 RK=${RANK:?DLC RANK missing}; MASTER0=${MASTER_ADDR:?DLC MASTER_ADDR missing}; [ "${WORLD_SIZE:?}" = 4 ]
-BS=32 ACCUM=1 SAVE=${HB_SAVE:?} STEPS=${HB_STEPS:?} LR=1e-4 KEEP=2 SAVE_LIST="[$SAVE, $STEPS]" SRC=$G/models/groot-n17-base
+BS=32 ACCUM=1 SAVE=${HB_SAVE:?} STEPS=${HB_STEPS:?} LR=1e-4 KEEP=2 SAVE_LIST=$(python3 -c "print(list(range($SAVE, $STEPS + 1, $SAVE)))") SRC=$G/models/groot-n17-base
 case "$RK" in
   0|1) TASK=$1 NR=$RK PORT=$3 ;;
   2|3) TASK=$2 NR=$((RK - 2)) PORT=$4 ;;

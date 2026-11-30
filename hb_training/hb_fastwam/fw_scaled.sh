@@ -7,6 +7,7 @@
 G=$(dirname "$(dirname "$(realpath "$0")")")
 TASK=$1 PROF=$2 STEPS=$3 SAVE=$4 PORT=$5
 L=$G/newtask-20261128; grep -q "^$TASK " $L/tasks.txt 2>/dev/null || L=$G/newtrim-20261127
+ls $G/newtask-20261129/cache-$TASK.* > /dev/null 2>&1 && L=$G/newtask-20261129  # 2026-11-30: a15v3, c6v2
 wait_ok() { for i in $(seq 2160); do [ -f "$1" ] && return 0; [ -f "$2" ] && return 1; [ $((i % 60)) = 1 ] && echo "$(date -u) waiting for $1"; sleep 10; done; return 1; }
 wait_ok $L/cache-$TASK.ok $L/cache-$TASK.failed && wait_ok $L/fastwam-$TASK.ok $L/fastwam-$TASK.failed || { echo "SKIP fastwam $TASK"; exit 3; }
 if [ "$PROF" = g1 ]; then

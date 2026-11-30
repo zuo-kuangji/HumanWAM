@@ -19,7 +19,7 @@ view = Path(sys.argv[1])
 if view.name in ("a14v2", "a14cr3", "a14cr5"):  # 2026-11-14 H2 guide: head + chest, action82 = body_target + hands + planner
     import h2_body31_hand44_planner7_h16 as C  # noqa: E402
     cfg = C.h2_body31_hand44_planner7_h16
-elif view.name in ("a18c2", "a17c2", "a18cr2", "a17cr2", "a18cr4", "a17cr4"):  # 2026-11-14: H2 2-camera re-train (head + chest)
+elif view.name in ("a18c2", "a17c2", "a18cr2", "a17cr2", "a18cr4", "a17cr4", "a15", "a19", "a15v3"):  # 2026-11-14: H2 2-camera re-train (head + chest)
     import h2_body31_hand44_h16 as C  # noqa: E402
     cfg = next(v for k, v in vars(C).items() if isinstance(v, dict) and "video" in v)
 elif view.name in ("a14", "a18", "a17"):  # every H2 task: 3 cameras head + chest + wrist (user 2026-11-12)
