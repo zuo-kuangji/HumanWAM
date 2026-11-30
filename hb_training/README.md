@@ -4,6 +4,16 @@
 
 本目录存放 Humanoid Benchmark 任务在阿里云 PAI DLC（4 节点 × 8 张 A800）上训练用的适配代码。内容同步自训练节点上的 `$G = …/preflight-20261104T1648Z/policies-20261109`，同步时间 2026-11-10。
 
+## 大模型存档与 best（2026-11-30 用户，REPRODUCIBILITY.md 存档行 / protocol.yaml save_rule.large_models_20261130）
+
+- 只在约 60%、约 80%（取到 1000 的倍数）和最后一步存训练存档；过了总步数一半后，训练中 nMSE 每创一次新低就另存一份只含权重的 best（只留最新一个），早停时保留、评估、上传的就是 best。
+- 设置写在集群的 `$G/control/save-override/<模型>-<任务>`：GR00T 为「间隔 保留数 [列表]」，例如 `1000 4 [13000, 18000, 22000]`；Ψ0 为「回退间隔 保留数 [列表]」，例如 `7700 4 [46000, 62000, 77000]`。没有这个文件的训练照旧按间隔存档。
+- GR00T：`hb_groot/hb_save_policy.py`。`groot_pair2x32_h2_scaled.sh` 读设置文件并导出 `HB_SAVE_LIST`，`hb_launch.py` 据此给 Gr00tTrainer 加回调：只在列表步数存档；best 存到 `production/best`（`hb_best.json`、`logs/best-saves.jsonl`）。
+- Ψ0：`hb_psi0/hb_save_policy_psi0.py`，由 `hb_train.py` 安装：替换 `should_save_training_checkpoint`，把 `max_checkpoints_to_keep` 提到保留数，best 用 `accelerator.save_model` 存到 `psi0-runs/<任务>/<标签>/best`。`hb_args.py` 从设置文件读回退间隔。
+- 两者都只看各节点合并后的 nMSE 作判断，所有节点结论一致；best 保存失败只记日志，不中断训练。早停程序（集群 `$G/control/earlystop/es_watch.py`）对登记了 `best_dir` 的训练优先保留 best。
+- 回退：没装上时日志会出现 `HB_SAVE policy NOT installed`，训练按设置文件里的间隔存档（GR00T 最多留 4 个）。
+- 验证状态（2026-11-30）：GR00T 回调在 CPU 小模型上测过；Ψ0 的逻辑有单元测试，并在真实环境里做过导入检查；GPU 上的实际存档还没验证。
+
 ## 模型与上游代码
 
 | 目录 | 模型 | 上游代码（HumanWAM 子模块） |

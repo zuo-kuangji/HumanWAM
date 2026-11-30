@@ -200,6 +200,16 @@ if os.environ.get("HB_PATCH_ONLY") != "1":
     except Exception as _e:  # noqa: BLE001
         print(f"HB_INLOOP disabled: {_e!r}", flush=True)
 
+# 2026-11-30 user: checkpoints only at HB_SAVE_LIST (~60 % / ~80 % rounded to 1000 + last) and a "best" weights-only save
+# at every new in-training nMSE low after half of the steps (hb_save_policy.py). Install failure keeps the launcher's
+# interval saves (bounded by save_total_limit), loudly.
+if os.environ.get("HB_PATCH_ONLY") != "1" and os.environ.get("HB_SAVE_LIST"):
+    try:
+        import hb_save_policy  # noqa: E402
+        hb_save_policy.install_groot()
+    except Exception as _e:  # noqa: BLE001
+        print(f"HB_SAVE policy NOT installed: {_e!r}", flush=True)
+
 if os.environ.get("HB_PATCH_ONLY") != "1":
     os.environ.setdefault("HB_AUG_SEED", "42")  # = the GR00T training seed (gr00t data_config seed 42); see _rng()
     print(f"HB_AUG_SEED={os.environ['HB_AUG_SEED']} (seeded augmentation stream, REPRODUCIBILITY.md section 3)", file=sys.stderr, flush=True)
