@@ -70,9 +70,14 @@ def save_best(trainer, step, nmse, half):
     if acc.is_main_process:
         shutil.rmtree(tmp, ignore_errors=True)
     acc.wait_for_everyone()
-    acc.save_model(trainer.model, str(tmp), max_shard_size="100GB")
+    failed = False
+    try:  # a failed best save must not stop training; every rank still reaches the barrier below
+        acc.save_model(trainer.model, str(tmp), max_shard_size="100GB")
+    except Exception as e:  # noqa: BLE001
+        failed = True
+        print(f"HB_SAVE best save_model failed at step {step} (rank {_rank()}): {e!r}", flush=True)
     acc.wait_for_everyone()
-    if acc.is_main_process:
+    if acc.is_main_process and not failed and (tmp / "model.safetensors").is_file():
         try:
             rec = {"step": step, "nmse": nmse, "half": half, "max_steps": int(trainer.max_training_steps),
                    "project_dir": str(trainer.project_dir), "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
