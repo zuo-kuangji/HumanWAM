@@ -64,7 +64,7 @@ def resolve(dataset_path):
     """groot-data/<view> -> (benchmark task, split, view dir) or raises with the reason"""
     view = Path(dataset_path)
     rec = json.loads((view / "hb-dataset-receipt.json").read_text())
-    task = E.task_for_source(rec["source"])
+    task = os.environ.get("HB_INLOOP_TASK") or E.task_for_source(rec["source"])  # 2026-11-30: explicit key (g1cmd views)
     if task is None:
         raise LookupError(f"no benchmark task for source {rec['source']}")
     split = os.environ.get("HB_INLOOP_SPLIT")

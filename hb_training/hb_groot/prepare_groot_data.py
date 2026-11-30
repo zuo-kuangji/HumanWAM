@@ -70,6 +70,9 @@ TASKS = {
     "a15v3": (P / "a15-hitting-nail-v3-139187e/data", None),  # 2026-11-29 user: tail task a15v3 (HF a15-hitting-nail @139187e6, 3-factor stall trim, all 150 episodes, head + chest)
     "a18cr4": (P / "a18-pour-water-cropped-v4-73fd522/data", None),  # 2026-11-27 user: newest pause-trim (a29_trim_stationary 3 frames) data, all 7 baselines retrain: HF a18-pour-water @73fd5225, head + chest
     "a20kosmo": (P / "a20-basket-transfer-kosmo-30hz-v1-7324dbe/data", None),  # 2026-11-25 user: A20 basket v2 re-rendered in the Kosmo-scanned EAI room (HF a20-basket-transfer-kosmo-30hz-v1 @7324dbeb; data/ sim/ byte-identical to basketv2), GR00T only, same recipe as basketv2p
+    # 2026-11-30 user (Notion plan A): 3-factor stall-trim data, COMMANDED hands (action hands = teleop.inspire_*_hand_cmd)
+    "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None),  # HF b6-pedal-bin @64e19a4d (v7), all 542 episodes
+    "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None),  # HF b7-green-clothes-hamper @1abfa3fd (v3; NAS copy of @81b2982b, same data), all 421
 }
 CONFIG = {"a18": "h2w3_body31_hand44_h16.py", "a17": "h2w3_body31_hand44_h16.py", "a14": "h2w3_body31_hand44_h16.py",
           "a18c2": "h2_body31_hand44_h16.py", "a17c2": "h2_body31_hand44_h16.py",
@@ -79,6 +82,8 @@ CONFIG = {"a18": "h2w3_body31_hand44_h16.py", "a17": "h2w3_body31_hand44_h16.py"
 # model-input cameras per H2 task (user 2026-11-12 22:0x: EVERY H2 task uses head + chest + wrist; third_person never)
 CAMS = {"a18": ("head", "chest", "wrist"), "a17": ("head", "chest", "wrist"), "a14": ("head", "chest", "wrist"),
         "a18c2": ("head", "chest"), "a17c2": ("head", "chest"), "a18cr2": ("head", "chest"), "a17cr2": ("head", "chest"), "a14v2": ("head", "chest"), "a14cr3": ("head", "chest"), "a18cr4": ("head", "chest"), "a17cr4": ("head", "chest"), "a14cr5": ("head", "chest"), "a15v3": ("head", "chest")}  # 2026-11-14: 2-camera re-train (user)
+# 2026-11-27 owner rule: actions learn the COMMANDED hands; state keeps the measured hands
+CMD_HANDS = {"b6v7c", "b7gv3c"}
 PLANNER = {"a14v2", "a14cr3", "a14cr5"}  # tasks whose action adds action.planner (7) after body_target + hands (H2 guide a14 2.2)
 H2_GROUPS = {"left_leg": (0, 6), "right_leg": (6, 12), "waist": (12, 15), "left_arm": (15, 22), "right_arm": (22, 29),
              "head": (29, 31), "left_hand": (31, 53), "right_hand": (53, 75)}
@@ -127,7 +132,7 @@ def build(task):
             assert idx[a:b] == list(range(idx[a], idx[a] + (b - a))), (task, g, idx[a:b])
         for key, dim in (("action.motion_token", 64), ("observation.inspire_left_hand_state", 6),
                          ("observation.inspire_right_hand_state", 6), ("observation.projected_gravity", 3),
-                         ("observation.images.ego_view", None), ("observation.images.chest", None)):
+                         ("observation.images.ego_view", None), ("observation.images.chest", None)) + ((("teleop.inspire_left_hand_cmd", 6), ("teleop.inspire_right_hand_cmd", 6)) if task in CMD_HANDS else ()):
             assert key in info["features"], (task, key)
             if dim:
                 assert info["features"][key]["shape"] == [dim], (task, key)
@@ -180,10 +185,12 @@ def build(task):
         state.update(left_hand={"original_key": "observation.inspire_left_hand_state", "start": 0, "end": 6},
                      right_hand={"original_key": "observation.inspire_right_hand_state", "start": 0, "end": 6},
                      projected_gravity={"original_key": "observation.projected_gravity", "start": 0, "end": 3})
+        lh, rh = (("teleop.inspire_left_hand_cmd", "teleop.inspire_right_hand_cmd") if task in CMD_HANDS
+                  else ("observation.inspire_left_hand_state", "observation.inspire_right_hand_state"))
         modality = {"state": state,
                     "action": {"motion_token": {"original_key": "action.motion_token", "start": 0, "end": 64},
-                               "left_hand_joints": {"original_key": "observation.inspire_left_hand_state", "start": 0, "end": 6},
-                               "right_hand_joints": {"original_key": "observation.inspire_right_hand_state", "start": 0, "end": 6}},
+                               "left_hand_joints": {"original_key": lh, "start": 0, "end": 6},
+                               "right_hand_joints": {"original_key": rh, "start": 0, "end": 6}},
                     "video": {"ego_view": {"original_key": "observation.images.ego_view"},
                               "chest": {"original_key": "observation.images.chest"}},
                     "annotation": {"human.task_description": {"original_key": "task_index"}}}

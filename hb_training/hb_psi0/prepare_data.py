@@ -60,6 +60,8 @@ TASKS = {  # task -> (source dataset, episode limit, robot layout)
     "b6v6p": (P / "b6-pedal-bin-v6-ad2f5bf/data", None, "g1"),  # 2026-11-23 user: pure v6 from the base model, all 542 (exception to the first-500 rule)
     "b5c": (P / "b5-chair-push-v1-b85b7e9/data", None, "g1"),  # 2026-11-29 user: B5 full data (HF @b85b7e9f), commanded hands (layout g1cmd), Psi-Zero A22 continuation
     "c6v2": (P / "c6-bathroom-door-fetch-v2-4d1182b/data", None, "g1"),  # 2026-11-29 user: tail task c6v2 (HF c6-bathroom-door-fetch-expert-v1 @4d1182b2, 3-factor stall trim, commanded hands)
+    "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None, "g1"),  # 2026-11-30 user (Notion plan A): B6 v7 (HF b6-pedal-bin @64e19a4d, 3-factor stall trim, 542 ep), commanded hands (g1cmd)
+    "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None, "g1"),  # 2026-11-30 user (Notion plan A): B7 green v3 (HF @1abfa3fd = NAS @81b2982b, 421 ep), commanded hands (g1cmd)
     "b5": (P / "b5-chair-push-v1-b85b7e9/data", None, "g1"),  # HF b5-chair-push-expert-v1 @b85b7e9, all 100 episodes (user 2026-11-15)
     "a3v4": (P / "a3-fridge-open-v4-6393d4a/data", None, "g1"),  # HF a3-fridge-open-expert-v4 @6393d4a, all 125 episodes (user 2026-11-15: v4 replaces v3)
     "a7v4": (P / "a7-cabinet-close-v4-90cc2b5/data", None, "g1"),  # HF a7-cabinet-close-expert-v4 @90cc2b5, all 100 episodes (user 2026-11-15: v4 replaces v3)
@@ -137,7 +139,7 @@ LAYOUTS = {
 # 2026-11-29 g1cmd: as g1, action hands = the commanded hands (teleop.inspire_*_hand_cmd); state keeps the measured hands
 LAYOUTS["g1cmd"] = dict(LAYOUTS["g1"], action_parts=[(TOKEN, 0, 64), (LHC, 0, 6), (RHC, 0, 6)],
                         exact_dims={TOKEN: 64, LH: 6, RH: 6, GRAV: 3, LHC: 6, RHC: 6})
-LAYOUT_OF = {"b5c": "g1cmd", "c6v2": "g1cmd"}  # task -> layout when it differs from the robot
+LAYOUT_OF = {"b5c": "g1cmd", "c6v2": "g1cmd", "b6v7c": "g1cmd", "b7gv3c": "g1cmd"}  # task -> layout when it differs from the robot
 SCALARS = ["timestamp", "frame_index", "episode_index", "index", "task_index"]
 TS_TOL = 1e-4  # LeRobotDataset tolerance_s default; check_timestamps_sync raises beyond it
 
