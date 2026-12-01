@@ -62,6 +62,11 @@ TASKS = {  # task -> (source dataset, episode limit, robot layout)
     "c6v2": (P / "c6-bathroom-door-fetch-v2-4d1182b/data", None, "g1"),  # 2026-11-29 user: tail task c6v2 (HF c6-bathroom-door-fetch-expert-v1 @4d1182b2, 3-factor stall trim, commanded hands)
     "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None, "g1"),  # 2026-11-30 user (Notion plan A): B6 v7 (HF b6-pedal-bin @64e19a4d, 3-factor stall trim, 542 ep), commanded hands (g1cmd)
     "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None, "g1"),  # 2026-11-30 user (Notion plan A): B7 green v3 (HF @1abfa3fd = NAS @81b2982b, 421 ep), commanded hands (g1cmd)
+    "a3v4pc": (P / "a3-fridge-open-v4p-fe89f5b/data", None, "g1"),  # 2026-12-01 user: Psi-Zero on the other Notion tasks, HF a3-fridge-open-expert-v4 @fe89f5b3, commanded hands (g1cmd)
+    "a7v4pc": (P / "a7-cabinet-close-v4p-d3ec805/data", None, "g1"),  # 2026-12-01 user: Psi-Zero on the other Notion tasks, HF a7-cabinet-close-expert-v4 @d3ec8057, commanded hands (g1cmd)
+    "a10v3c": (P / "a10-trolley-push-v3-6e410c5/data", None, "g1"),  # 2026-12-01 user: Psi-Zero on the other Notion tasks, HF a10-trolley-push-expert-v3 @6e410c5, 148 ep, commanded hands (g1cmd)
+    "basketv2c": (P / "basket-trimv2-c4df4d4/data", None, "g1"),  # 2026-12-01 user: Psi-Zero on the other Notion tasks, A20 basket v2 @c4df4d40, commanded hands (g1cmd)
+    "b8c": (P / "b8-table-wipe-v1-3b2e618/data", None, "g1"),  # 2026-12-01 user: Psi-Zero on the other Notion tasks, HF b8-table-wipe-expert-v1 @3b2e618 (A23), commanded hands (g1cmd)
     "b5": (P / "b5-chair-push-v1-b85b7e9/data", None, "g1"),  # HF b5-chair-push-expert-v1 @b85b7e9, all 100 episodes (user 2026-11-15)
     "a3v4": (P / "a3-fridge-open-v4-6393d4a/data", None, "g1"),  # HF a3-fridge-open-expert-v4 @6393d4a, all 125 episodes (user 2026-11-15: v4 replaces v3)
     "a7v4": (P / "a7-cabinet-close-v4-90cc2b5/data", None, "g1"),  # HF a7-cabinet-close-expert-v4 @90cc2b5, all 100 episodes (user 2026-11-15: v4 replaces v3)
@@ -139,7 +144,7 @@ LAYOUTS = {
 # 2026-11-29 g1cmd: as g1, action hands = the commanded hands (teleop.inspire_*_hand_cmd); state keeps the measured hands
 LAYOUTS["g1cmd"] = dict(LAYOUTS["g1"], action_parts=[(TOKEN, 0, 64), (LHC, 0, 6), (RHC, 0, 6)],
                         exact_dims={TOKEN: 64, LH: 6, RH: 6, GRAV: 3, LHC: 6, RHC: 6})
-LAYOUT_OF = {"b5c": "g1cmd", "c6v2": "g1cmd", "b6v7c": "g1cmd", "b7gv3c": "g1cmd"}  # task -> layout when it differs from the robot
+LAYOUT_OF = {"b5c": "g1cmd", "c6v2": "g1cmd", "b6v7c": "g1cmd", "b7gv3c": "g1cmd", "a3v4pc": "g1cmd", "a7v4pc": "g1cmd", "a10v3c": "g1cmd", "basketv2c": "g1cmd", "b8c": "g1cmd"}  # task -> layout when it differs from the robot
 SCALARS = ["timestamp", "frame_index", "episode_index", "index", "task_index"]
 TS_TOL = 1e-4  # LeRobotDataset tolerance_s default; check_timestamps_sync raises beyond it
 
