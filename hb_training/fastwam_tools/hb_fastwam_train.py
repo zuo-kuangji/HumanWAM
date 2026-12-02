@@ -100,6 +100,9 @@ if __name__ == "__main__":
     import fastwam.runtime as native
     assert Path(native.__file__).resolve() == ROOT / "src/fastwam/runtime.py", native.__file__
     augmentation_profile = install_augmentation()
+    # 2026-12-02 owner: normalization v2 is the FastWAM default (HB_FW_NORM=v1 keeps the native statistics)
+    import hb_fastwam_normv2
+    hb_fastwam_normv2.install()
     print("HBFW_RECIPE", json.dumps({
         "profile": os.environ.get("HB_FW_PROFILE", "g1"), "cameras": CAMS, "state_dim": SDIM,
         "action_dim": ADIM, "perturbed_joints": int(os.environ["HB_FW_JOINTS"]),

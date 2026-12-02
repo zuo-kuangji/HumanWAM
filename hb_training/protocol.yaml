@@ -121,6 +121,7 @@ models:
     env: {name: fastwam, python: 3.11.18, torch: 2.7.1+cu128}
     launchers: {train: hb_fastwam/fastwam_task.sh, cont: hb_fastwam/fastwam_cont.sh, cont_c6: hb_fastwam/fastwam_cont4k.sh}
     launchers_new: {train: hb_fastwam/fastwam_task_r80.sh, cont: hb_fastwam/fastwam_cont_r80.sh}   # save_steps_new: save_every 3200 / 1600; the FastWAM trainer always saves max_steps
+    normalization: {default: v2, since: 2026-12-02, impl: fastwam_tools/hb_fastwam_normv2.py, installed_by: fastwam_tools/hb_fastwam_train.py, fallback: "HB_FW_NORM=v1 (native min/max)", profiles: [g1], rule: "same as hb_baselines --norm v2 (Humanoid_benchmark bai 0b8175f6); rewrites the saved dataset_stats.json only", validation: {task: a23_b8c, run: fastwam/runs/b8c-nv2-s6000, checkpoint: step-006000, plain: "21/50", generalization: "34/300", total: "55/350"}, quote: "FastWAM 已改成新归一化（默认），只要评估完有成功率了，就要同步进HumanWAM main和规范文件。"}
   pi05:
     seed: 42                     # openpi TrainConfig.seed; HB_AUG_SEED default 42
     global_batch: 256

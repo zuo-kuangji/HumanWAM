@@ -165,6 +165,7 @@
 - **续训**：只加载权重（DiT 和本体编码器，经 `hb_fastwam_cont.py`），AdamW 重新开始；峰值 lr 3e-5（原峰值 × 0.3），warmup 5%，cosine 降到 1%；2000 步，在第 5000、6000 步存档（2026-11-27 起新开的续训存 5600 和 6000：`hb_fastwam/fastwam_cont_r80.sh`，`save_every` 1600）。C6 续训 4000 步，到第 12000 步。
 - **hb_baselines 的续训**（2026-11-27，同一规则）：`train.py --init-from <run>/checkpoints/step-N`（Humanoid_benchmark bai `c926770a` 起）只加载权重（原 run 的 `train_state.pt` 写于该步时取原始权重和 EMA，否则两者都取存档的 EMA），AdamW 和调度重新开始，峰值默认原峰值 × 0.3、warmup 默认续训步数的 5%，按模型自己的 cosine 降到 0；续训 2000 步（长任务 4000）；其他值要 `--continuation-exception` 登记用户的决定，峰值不低于原峰值时拒绝。checkpoint、日志、训练中 MSE、EMA 衰减都按总步数计，结束写 `complete.json`（`continued_from`、`continued_from_step`、`total_steps_after`）。
 - **视频与动作**：17 帧片段，两路相机并排成 224×448；动作块 16；T5 文本嵌入预先算好。
+- **归一化 v2（2026-12-02 用户，默认）**：`fastwam_tools/hb_fastwam_normv2.py`，由 `hb_fastwam_train.py` 默认装上（`HB_FW_NORM=v1` 退回 FastWAM 原生 min/max 统计）。规则与 hb_baselines `--norm v2`（Humanoid_benchmark bai 0b8175f6）相同，只改 FastWAM 存下的 `dataset_stats.json`，部署和训练中 MSE 代码不变；目前只支持 G1，H2 要先接 Sharpa 手限位。用户原话：「FastWAM 已改成新归一化（默认），只要评估完有成功率了，就要同步进HumanWAM main和规范文件。」验证：A23（B8 擦桌，指令手，b8-table-wipe-expert-v1 @3b2e618）`fastwam/runs/b8c-nv2-s6000` 的 step-006000，350 局：普通 21/50、泛化 34/300、合计 55/350（OVRTX 0.5.1，MLP 4090）。12-02 之后开训的 FastWAM 都用 v2；之前训完的 v1 结果保留。
 
 ### 4.4 其他模型（当前状态，开训前需按本规范补齐）
 
