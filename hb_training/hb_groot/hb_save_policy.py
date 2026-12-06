@@ -47,6 +47,14 @@ class SavePolicy:
 
     def on_step_end(self, args, state, control, **kw):
         step = int(state.global_step)
+        if self.best is None and not getattr(self, "_restored", False):  # 2026-12-06: resumed segment keeps the best
+            self._restored = True
+            try:
+                rec = json.loads((Path(args.output_dir) / "best" / "hb_best.json").read_text())
+                self.best = (float(rec["nmse"]), int(rec["step"]))
+                _say(f"restored best {self.best} from best/hb_best.json")
+            except Exception:  # noqa: BLE001 - fresh run: no best yet
+                pass
         listed = step in self.save_list
         is_best = False
         half = self._half(state)
