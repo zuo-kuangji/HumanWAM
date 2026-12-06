@@ -21,6 +21,7 @@ esac
 OV=$G/control/save-override/groot-$TASK  # 2026-11-30 user: keep 60 % / 80 % / last (interval 20 %, keep 3)
 [ -s "$OV" ] && read -r SAVE KEEP SAVE_LIST < "$OV"
 [ -s "$OV" ] && export HB_SAVE_LIST=$(echo "$SAVE_LIST" | tr -d "[] ")  # hb_save_policy.py
+[ -n "${HB_SEG:-}" ] && [ -s "$G/control/save-override/seg-groot-$TASK" ] && HB_SEG=$(head -1 "$G/control/save-override/seg-groot-$TASK")  # 2026-12-06 hb训练部署: shorter segments for a task whose weakest node has little host-RAM margin (C6 v2 worker-0: 61 GB left at 1000 steps)
 if [ -n "${HB_SEG:-}" ]; then  # 2026-12-06: full (resumable) checkpoints every HB_SEG steps on top of the release list
   HB_SAVE_LIST=$(python3 -c "import sys; a, n, l = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]; print(','.join(map(str, sorted(set(range(a, n + 1, a)) | {int(x) for x in l.split(',') if x}))))" "$HB_SEG" "$STEPS" "${HB_SAVE_LIST:-}")
   export HB_SAVE_LIST; KEEP=1000
