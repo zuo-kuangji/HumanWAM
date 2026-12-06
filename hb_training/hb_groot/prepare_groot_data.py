@@ -73,6 +73,7 @@ TASKS = {
     # 2026-11-30 user (Notion plan A): 3-factor stall-trim data, COMMANDED hands (action hands = teleop.inspire_*_hand_cmd)
     "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None),  # HF b6-pedal-bin @64e19a4d (v7), all 542 episodes
     "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None),  # HF b7-green-clothes-hamper @1abfa3fd (v3; NAS copy of @81b2982b, same data), all 421
+    "c6v2": (P / "c6-bathroom-door-fetch-v2-4d1182b/data", None),  # 2026-12-06 Notion C6: HF c6-bathroom-door-fetch @4d1182b (v2, 3-factor stall trim), all 100 ep, ego_view + chest
 }
 CONFIG = {"a18": "h2w3_body31_hand44_h16.py", "a17": "h2w3_body31_hand44_h16.py", "a14": "h2w3_body31_hand44_h16.py",
           "a18c2": "h2_body31_hand44_h16.py", "a17c2": "h2_body31_hand44_h16.py",
@@ -83,7 +84,7 @@ CONFIG = {"a18": "h2w3_body31_hand44_h16.py", "a17": "h2w3_body31_hand44_h16.py"
 CAMS = {"a18": ("head", "chest", "wrist"), "a17": ("head", "chest", "wrist"), "a14": ("head", "chest", "wrist"),
         "a18c2": ("head", "chest"), "a17c2": ("head", "chest"), "a18cr2": ("head", "chest"), "a17cr2": ("head", "chest"), "a14v2": ("head", "chest"), "a14cr3": ("head", "chest"), "a18cr4": ("head", "chest"), "a17cr4": ("head", "chest"), "a14cr5": ("head", "chest"), "a15v3": ("head", "chest")}  # 2026-11-14: 2-camera re-train (user)
 # 2026-11-27 owner rule: actions learn the COMMANDED hands; state keeps the measured hands
-CMD_HANDS = {"b6v7c", "b7gv3c"}
+CMD_HANDS = {"b6v7c", "b7gv3c", "c6v2"}
 PLANNER = {"a14v2", "a14cr3", "a14cr5"}  # tasks whose action adds action.planner (7) after body_target + hands (H2 guide a14 2.2)
 H2_GROUPS = {"left_leg": (0, 6), "right_leg": (6, 12), "waist": (12, 15), "left_arm": (15, 22), "right_arm": (22, 29),
              "head": (29, 31), "left_hand": (31, 53), "right_hand": (53, 75)}
