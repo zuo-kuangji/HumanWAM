@@ -60,6 +60,10 @@ TASKS = {  # task -> (source dataset, episode limit, robot layout)
     "b6v6p": (P / "b6-pedal-bin-v6-ad2f5bf/data", None, "g1"),  # 2026-11-23 user: pure v6 from the base model, all 542 (exception to the first-500 rule)
     "b5c": (P / "b5-chair-push-v1-b85b7e9/data", None, "g1"),  # 2026-11-29 user: B5 full data (HF @b85b7e9f), commanded hands (layout g1cmd), Psi-Zero A22 continuation
     "c6v2": (P / "c6-bathroom-door-fetch-v2-4d1182b/data", None, "g1"),  # 2026-11-29 user: tail task c6v2 (HF c6-bathroom-door-fetch-expert-v1 @4d1182b2, 3-factor stall trim, commanded hands)
+    "a12c": (P / "a12-parcel-through-bedroom-door-9b5c20c/data", None, "g1"),  # 2026-12-09 user: new task, HF a12-parcel-through-bedroom-door @9b5c20c9, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "a4c": (P / "a4-garment-off-rack-v1-a9fc974/data", None, "g1"),  # 2026-12-09 user: new task, HF a4-garment-off-rack-expert-v1 @a9fc974d, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "a28c": (P / "a28-cabinet-to-window-table-30hz-9fd6b15/data", None, "g1"),  # 2026-12-09 user: new task, HF a28-cabinet-to-window-table-30hz @9fd6b15e, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "b17c": (P / "b17-tray-carry-bar-v2-9c2b29b/data", None, "g1"),  # 2026-12-09 user: new task, HF b17-tray-carry-bar-expert-v2 @9c2b29b5, 3-factor stall trim, all episodes, commanded hands (g1cmd)
     "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None, "g1"),  # 2026-11-30 user (Notion plan A): B6 v7 (HF b6-pedal-bin @64e19a4d, 3-factor stall trim, 542 ep), commanded hands (g1cmd)
     "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None, "g1"),  # 2026-11-30 user (Notion plan A): B7 green v3 (HF @1abfa3fd = NAS @81b2982b, 421 ep), commanded hands (g1cmd)
     "a3v4pc": (P / "a3-fridge-open-v4p-fe89f5b/data", None, "g1"),  # 2026-12-01 user: Psi-Zero on the other Notion tasks, HF a3-fridge-open-expert-v4 @fe89f5b3, commanded hands (g1cmd)
@@ -101,6 +105,8 @@ TASKS = {  # task -> (source dataset, episode limit, robot layout)
     "a14cr5": (P / "a14-screw-bulb-cropped-v5-33beae7/data", None, "h2p"),  # 2026-11-27 user: newest pause-trim (a29_trim_stationary 3 frames) data, all 7 baselines retrain: HF a14-screw-bulb @33beae7c, head + chest, + planner
     "a17cr4": (P / "a17-unscrew-bottle-cropped-v4-f710531/data", None, "h2"),  # 2026-11-27 user: newest pause-trim (a29_trim_stationary 3 frames) data, all 7 baselines retrain: HF a17-unscrew-bottle @f7105314, head + chest
     "a15v3": (P / "a15-hitting-nail-v3-139187e/data", None, "h2"),  # 2026-11-29 user: tail task a15v3 (HF a15-hitting-nail @139187e6, 3-factor stall trim, all 150 episodes, head + chest)
+    "a16t": (P / "a16-drive-screw-f88436f/data", None, "h2"),  # 2026-12-09 user: new task, HF a16-drive-screw @f88436ff, 3-factor stall trim, all episodes, head + chest
+    "a19t": (P / "a19-screw-bottle-99d7abe/data", None, "h2"),  # 2026-12-09 user: new task, HF a19-screw-bottle @99d7abe0, 3-factor stall trim, all episodes, head + chest
     "a15": (P / "a15-hitting-nail-cr-24893c3/data", None, "h2"),  # 2026-11-28 user: new task a15 (HF a15-hitting-nail @24893c37, A29 three-frame trim, all episodes)
     "a19": (P / "a19-screw-bottle-cr-d5278b4/data", None, "h2"),  # 2026-11-28 user: new task a19 (HF a19-screw-bottle @d5278b46, A29 three-frame trim, all episodes)
     "a18cr4": (P / "a18-pour-water-cropped-v4-73fd522/data", None, "h2"),  # 2026-11-27 user: newest pause-trim (a29_trim_stationary 3 frames) data, all 7 baselines retrain: HF a18-pour-water @73fd5225, head + chest
@@ -144,7 +150,7 @@ LAYOUTS = {
 # 2026-11-29 g1cmd: as g1, action hands = the commanded hands (teleop.inspire_*_hand_cmd); state keeps the measured hands
 LAYOUTS["g1cmd"] = dict(LAYOUTS["g1"], action_parts=[(TOKEN, 0, 64), (LHC, 0, 6), (RHC, 0, 6)],
                         exact_dims={TOKEN: 64, LH: 6, RH: 6, GRAV: 3, LHC: 6, RHC: 6})
-LAYOUT_OF = {"b5c": "g1cmd", "c6v2": "g1cmd", "b6v7c": "g1cmd", "b7gv3c": "g1cmd", "a3v4pc": "g1cmd", "a7v4pc": "g1cmd", "a10v3c": "g1cmd", "basketv2c": "g1cmd", "b8c": "g1cmd"}  # task -> layout when it differs from the robot
+LAYOUT_OF = {"a12c": "g1cmd", "a4c": "g1cmd", "a28c": "g1cmd", "b17c": "g1cmd", "b5c": "g1cmd", "c6v2": "g1cmd", "b6v7c": "g1cmd", "b7gv3c": "g1cmd", "a3v4pc": "g1cmd", "a7v4pc": "g1cmd", "a10v3c": "g1cmd", "basketv2c": "g1cmd", "b8c": "g1cmd"}  # task -> layout when it differs from the robot
 SCALARS = ["timestamp", "frame_index", "episode_index", "index", "task_index"]
 TS_TOL = 1e-4  # LeRobotDataset tolerance_s default; check_timestamps_sync raises beyond it
 

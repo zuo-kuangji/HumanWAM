@@ -95,6 +95,8 @@ TASKS = {
     "a14cr5": (P / "a14-screw-bulb-cropped-v5-33beae7/data", None, "h2p"),  # HF a14-screw-bulb @33beae7c
     "a17cr4": (P / "a17-unscrew-bottle-cropped-v4-f710531/data", None, "h2"),
     "a15v3": (P / "a15-hitting-nail-v3-139187e/data", None, "h2"),  # 2026-11-29 user: tail task a15v3 (HF a15-hitting-nail @139187e6, 3-factor stall trim, all 150 episodes, head + chest)
+    "a16t": (P / "a16-drive-screw-f88436f/data", None, "h2"),  # 2026-12-09 user: new task, HF a16-drive-screw @f88436ff, 3-factor stall trim, all episodes, head + chest
+    "a19t": (P / "a19-screw-bottle-99d7abe/data", None, "h2"),  # 2026-12-09 user: new task, HF a19-screw-bottle @99d7abe0, 3-factor stall trim, all episodes, head + chest
     "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None, "g1cmd"),  # 2026-11-28: B7 green v3 (three-factor stall trim, HF @81b2982b), commanded hands  # HF a17-unscrew-bottle @f7105314
     # 2026-11-28 FM-DiT v1 58000-base plan: commanded hands (layout g1cmd)
     "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None, "g1cmd"),  # B6 v7 three-factor stall trim (HF b6-pedal-bin @64e19a4d), 542 ep
@@ -102,6 +104,10 @@ TASKS = {
     "b8c": (P / "b8-table-wipe-v1-3b2e618/data", None, "g1cmd"),  # B8 / A23 table wipe (HF b8-table-wipe-expert-v1 @3b2e618)
     "a10v3c": (P / "a10-trolley-push-v3-6e410c5/data", None, "g1cmd"),  # A10 trolley push v3 (@6e410c5), 148 ep
     "c6v2": (P / "c6-bathroom-door-fetch-v2-4d1182b/data", None, "g1cmd"),  # 2026-11-29 user: tail task c6v2 (HF c6-bathroom-door-fetch-expert-v1 @4d1182b2, 3-factor stall trim, commanded hands)
+    "a12c": (P / "a12-parcel-through-bedroom-door-9b5c20c/data", None, "g1cmd"),  # 2026-12-09 user: new task, HF a12-parcel-through-bedroom-door @9b5c20c9, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "a4c": (P / "a4-garment-off-rack-v1-a9fc974/data", None, "g1cmd"),  # 2026-12-09 user: new task, HF a4-garment-off-rack-expert-v1 @a9fc974d, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "a28c": (P / "a28-cabinet-to-window-table-30hz-9fd6b15/data", None, "g1cmd"),  # 2026-12-09 user: new task, HF a28-cabinet-to-window-table-30hz @9fd6b15e, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "b17c": (P / "b17-tray-carry-bar-v2-9c2b29b/data", None, "g1cmd"),  # 2026-12-09 user: new task, HF b17-tray-carry-bar-expert-v2 @9c2b29b5, 3-factor stall trim, all episodes, commanded hands (g1cmd)
     "a15": (P / "a15-hitting-nail-cr-24893c3/data", None, "h2"),  # 2026-11-28 user: new task a15 (HF a15-hitting-nail @24893c37, A29 three-frame trim, all episodes)
     "a19": (P / "a19-screw-bottle-cr-d5278b4/data", None, "h2"),  # 2026-11-28 user: new task a19 (HF a19-screw-bottle @d5278b46, A29 three-frame trim, all episodes)
     "a18cr4": (P / "a18-pour-water-cropped-v4-73fd522/data", None, "h2"),  # HF a18-pour-water @73fd5225

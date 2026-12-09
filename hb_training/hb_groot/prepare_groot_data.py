@@ -68,23 +68,29 @@ TASKS = {
     "a15": (P / "a15-hitting-nail-cr-24893c3/data", None),  # 2026-11-28 user: new task a15 (HF a15-hitting-nail @24893c37, A29 three-frame trim, all episodes)
     "a19": (P / "a19-screw-bottle-cr-d5278b4/data", None),  # 2026-11-28 user: new task a19 (HF a19-screw-bottle @d5278b46, A29 three-frame trim, all episodes)
     "a15v3": (P / "a15-hitting-nail-v3-139187e/data", None),  # 2026-11-29 user: tail task a15v3 (HF a15-hitting-nail @139187e6, 3-factor stall trim, all 150 episodes, head + chest)
+    "a16t": (P / "a16-drive-screw-f88436f/data", None),  # 2026-12-09 user: new task, HF a16-drive-screw @f88436ff, 3-factor stall trim, all episodes, head + chest
+    "a19t": (P / "a19-screw-bottle-99d7abe/data", None),  # 2026-12-09 user: new task, HF a19-screw-bottle @99d7abe0, 3-factor stall trim, all episodes, head + chest
     "a18cr4": (P / "a18-pour-water-cropped-v4-73fd522/data", None),  # 2026-11-27 user: newest pause-trim (a29_trim_stationary 3 frames) data, all 7 baselines retrain: HF a18-pour-water @73fd5225, head + chest
     "a20kosmo": (P / "a20-basket-transfer-kosmo-30hz-v1-7324dbe/data", None),  # 2026-11-25 user: A20 basket v2 re-rendered in the Kosmo-scanned EAI room (HF a20-basket-transfer-kosmo-30hz-v1 @7324dbeb; data/ sim/ byte-identical to basketv2), GR00T only, same recipe as basketv2p
     # 2026-11-30 user (Notion plan A): 3-factor stall-trim data, COMMANDED hands (action hands = teleop.inspire_*_hand_cmd)
     "b6v7c": (P / "b6-pedal-bin-v7-64e19a4/data", None),  # HF b6-pedal-bin @64e19a4d (v7), all 542 episodes
     "b7gv3c": (P / "b7-green-clothes-hamper-v3-81b2982/data", None),  # HF b7-green-clothes-hamper @1abfa3fd (v3; NAS copy of @81b2982b, same data), all 421
     "c6v2": (P / "c6-bathroom-door-fetch-v2-4d1182b/data", None),  # 2026-12-06 Notion C6: HF c6-bathroom-door-fetch @4d1182b (v2, 3-factor stall trim), all 100 ep, ego_view + chest
+    "a12c": (P / "a12-parcel-through-bedroom-door-9b5c20c/data", None),  # 2026-12-09 user: new task, HF a12-parcel-through-bedroom-door @9b5c20c9, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "a4c": (P / "a4-garment-off-rack-v1-a9fc974/data", None),  # 2026-12-09 user: new task, HF a4-garment-off-rack-expert-v1 @a9fc974d, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "a28c": (P / "a28-cabinet-to-window-table-30hz-9fd6b15/data", None),  # 2026-12-09 user: new task, HF a28-cabinet-to-window-table-30hz @9fd6b15e, 3-factor stall trim, all episodes, commanded hands (g1cmd)
+    "b17c": (P / "b17-tray-carry-bar-v2-9c2b29b/data", None),  # 2026-12-09 user: new task, HF b17-tray-carry-bar-expert-v2 @9c2b29b5, 3-factor stall trim, all episodes, commanded hands (g1cmd)
 }
 CONFIG = {"a18": "h2w3_body31_hand44_h16.py", "a17": "h2w3_body31_hand44_h16.py", "a14": "h2w3_body31_hand44_h16.py",
           "a18c2": "h2_body31_hand44_h16.py", "a17c2": "h2_body31_hand44_h16.py",
           "a18cr2": "h2_body31_hand44_h16.py", "a17cr2": "h2_body31_hand44_h16.py",
           "a14v2": "h2_body31_hand44_planner7_h16.py", "a14cr3": "h2_body31_hand44_planner7_h16.py",
-          "a18cr4": "h2_body31_hand44_h16.py", "a17cr4": "h2_body31_hand44_h16.py", "a15": "h2_body31_hand44_h16.py", "a19": "h2_body31_hand44_h16.py", "a15v3": "h2_body31_hand44_h16.py", "a14cr5": "h2_body31_hand44_planner7_h16.py"}  # 2026-11-14 H2 guide: action82 incl. the planner command
+          "a18cr4": "h2_body31_hand44_h16.py", "a17cr4": "h2_body31_hand44_h16.py", "a15": "h2_body31_hand44_h16.py", "a19": "h2_body31_hand44_h16.py", "a15v3": "h2_body31_hand44_h16.py", "a16t": "h2_body31_hand44_h16.py", "a19t": "h2_body31_hand44_h16.py", "a14cr5": "h2_body31_hand44_planner7_h16.py"}  # 2026-11-14 H2 guide: action82 incl. the planner command
 # model-input cameras per H2 task (user 2026-11-12 22:0x: EVERY H2 task uses head + chest + wrist; third_person never)
 CAMS = {"a18": ("head", "chest", "wrist"), "a17": ("head", "chest", "wrist"), "a14": ("head", "chest", "wrist"),
-        "a18c2": ("head", "chest"), "a17c2": ("head", "chest"), "a18cr2": ("head", "chest"), "a17cr2": ("head", "chest"), "a14v2": ("head", "chest"), "a14cr3": ("head", "chest"), "a18cr4": ("head", "chest"), "a17cr4": ("head", "chest"), "a14cr5": ("head", "chest"), "a15v3": ("head", "chest")}  # 2026-11-14: 2-camera re-train (user)
+        "a18c2": ("head", "chest"), "a17c2": ("head", "chest"), "a18cr2": ("head", "chest"), "a17cr2": ("head", "chest"), "a14v2": ("head", "chest"), "a14cr3": ("head", "chest"), "a18cr4": ("head", "chest"), "a17cr4": ("head", "chest"), "a14cr5": ("head", "chest"), "a15v3": ("head", "chest"), "a16t": ("head", "chest"), "a19t": ("head", "chest")}  # 2026-11-14: 2-camera re-train (user)
 # 2026-11-27 owner rule: actions learn the COMMANDED hands; state keeps the measured hands
-CMD_HANDS = {"b6v7c", "b7gv3c", "c6v2"}
+CMD_HANDS = {"b6v7c", "b7gv3c", "c6v2", "a12c", "a4c", "a28c", "b17c"}
 PLANNER = {"a14v2", "a14cr3", "a14cr5"}  # tasks whose action adds action.planner (7) after body_target + hands (H2 guide a14 2.2)
 H2_GROUPS = {"left_leg": (0, 6), "right_leg": (6, 12), "waist": (12, 15), "left_arm": (15, 22), "right_arm": (22, 29),
              "head": (29, 31), "left_hand": (31, 53), "right_hand": (53, 75)}
