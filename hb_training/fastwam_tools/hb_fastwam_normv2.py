@@ -12,13 +12,16 @@ Rules (G1 profile; state44 = body 29 + measured hands 6 + 6 + gravity 3, action7
     state  -> min = max = training mean: FastWAM's normalizer then treats the dim as constant (span < 1e-4: scale 1,
               offset to the centre), so the input is the live value minus the training value, i.e. ~0, never amplified;
     action -> min = mean - 5e-5, max = mean + 5e-5: the target is 0 and the decoded output is the training value
-              (model error divided by 2e4);
+              (model error divided by 2e4); if the dim is not exactly constant (span >= 1e-6; H2 only so far) +- 0.02 instead;
 - body joints and the SONIC motion token are untouched; FastWAM already clamps normalized values to +-5.
 Only global_min / global_max are changed (the run uses norm_default_mode min/max, use_stepwise_action_norm false);
 the changed statistics are what the run saves as dataset_stats.json, so the deployment adapter (FastWAM_HB) and the
 in-training MSE apply them from the checkpoint without code changes. The applied changes are written to
 <work dir>/hb_norm_v2.json and printed as HBFW_NORM_V2.
-H2 profiles are refused until their hand limits (H2 Sharpa URDF) are wired in. HB_FW_NORM=v1 keeps the old statistics.
+H2 profiles (2026-12-12; state78 = body 31 + Sharpa 44 + gravity 3, action75 = body_target 31 + hand targets 44, h2p + planner 7):
+the same rules, the hand range is each Sharpa joint's URDF limit matched by joint name through the source dataset's
+meta/info.json (table copied from Humanoid_benchmark evaluation/baselines/norm_v2.py, URDF sha256 9b00c1df...).
+HB_FW_NORM=v1 keeps the old statistics.
 """
 import json
 import os
@@ -27,6 +30,30 @@ import numpy as np
 
 SPAN = 0.02
 ACT_HALF = 5e-5
+SHARPA_JOINT_LIMITS = {
+    'thumb_CMC_FE': (-0.1745, 1.9199),
+    'thumb_CMC_AA': (-0.3491, 0.3491),
+    'thumb_MCP_FE': (-0.5236, 1.3963),
+    'thumb_MCP_AA': (-0.3491, 0.3491),
+    'thumb_IP': (0.0, 1.7453),
+    'index_MCP_FE': (-0.17453293, 1.5708),
+    'index_MCP_AA': (-0.3491, 0.3491),
+    'index_PIP': (0.0, 1.7453),
+    'index_DIP': (0.0, 1.3963),
+    'middle_MCP_FE': (-0.17453293, 1.5708),
+    'middle_MCP_AA': (-0.3491, 0.3491),
+    'middle_PIP': (0.0, 1.7453),
+    'middle_DIP': (0.0, 1.3963),
+    'ring_MCP_FE': (-0.17453293, 1.5708),
+    'ring_MCP_AA': (-0.3491, 0.3491),
+    'ring_PIP': (0.0, 1.7453),
+    'ring_DIP': (0.0, 1.3963),
+    'pinky_CMC': (0.0, 0.2618),
+    'pinky_MCP_FE': (-0.17453293, 1.5708),
+    'pinky_MCP_AA': (-0.3491, 0.3491),
+    'pinky_PIP': (0.0, 1.7453),
+    'pinky_DIP': (0.0, 1.3963),
+}
 G1 = dict(state_hands=range(29, 41), state_gravity=range(41, 44), action_hands=range(64, 76), sdim=44, adim=76)
 _report = {}
 
@@ -48,14 +75,40 @@ def _back(a, kind, dtype):
     return a.tolist()
 
 
-def apply(stats):
+def _h2(prof, dirs):
+    """layout + per-dim hand ranges of the H2 profiles; joint names from the source dataset of every data dir"""
+    lim, seen = {"state": {}, "action": {}}, set()
+    for d in dirs:
+        with open(os.path.join(str(d), "meta/hb_fastwam_interface.json")) as f:
+            src = json.load(f)["source"]
+        with open(os.path.join(src, "meta/info.json")) as f:
+            feat = json.load(f)["features"]
+        st, ha = feat["observation.state"]["names"], feat["action.hands"]["names"]
+        assert len(st) == 75 and len(ha) == 44, (len(st), len(ha))
+        seen.add((tuple(st), tuple(ha)))
+    assert len(seen) == 1, "joint names differ between the data dirs"
+    st, ha = seen.pop()
+    for grp, names in (("state", st[31:]), ("action", ha)):
+        for j, n in enumerate(names):
+            side, joint = n.split("_", 1)
+            assert side in ("left", "right"), n
+            lim[grp][31 + j] = SHARPA_JOINT_LIMITS[joint]
+    return dict(state_hands=range(31, 75), state_gravity=range(75, 78), action_hands=range(31, 75), sdim=78,
+                adim=82 if prof == "h2p" else 75), lim
+
+
+def apply(stats, dirs=()):
     prof = os.environ.get("HB_FW_PROFILE", "g1")
-    if prof != "g1":
-        raise SystemExit(f"hb_fastwam_normv2: profile {prof} not supported yet (set HB_FW_NORM=v1 to train with the old statistics)")
-    changes = {"rules": "hands [0,1]; hand/gravity span < 0.02 -> constant (state min=max=mean; action mean +- 5e-5)",
+    if prof == "g1":
+        L, lim = G1, None
+    elif prof in ("h2", "h2p"):
+        L, lim = _h2(prof, dirs)
+    else:
+        raise SystemExit(f"hb_fastwam_normv2: unknown profile {prof}")
+    changes = {"rules": ("hands [0,1]" if lim is None else "hands Sharpa URDF limits") + "; hand/gravity span < 0.02 -> constant (state min=max=mean; action mean +- 5e-5)",
                "state": [], "action": []}
-    for grp, hands, grav, dim in (("state", G1["state_hands"], G1["state_gravity"], G1["sdim"]),
-                                   ("action", G1["action_hands"], (), G1["adim"])):
+    for grp, hands, grav, dim in (("state", L["state_hands"], L["state_gravity"], L["sdim"]),
+                                   ("action", L["action_hands"], (), L["adim"])):
         s = stats[grp]["default"]
         lo, kind, dt = _arr(s["global_min"])
         hi, _, _ = _arr(s["global_max"])
@@ -65,10 +118,13 @@ def apply(stats):
             span = hi[d] - lo[d]
             if span < SPAN:
                 v = float(mean[d])
-                new = (v, v) if grp == "state" else (v - ACT_HALF, v + ACT_HALF)
+                # 2026-12-12: a command that moves a little (H2 Sharpa targets) keeps a half width of SPAN: the target stays
+                # inside +-1 (5e-5 would scale it to the +-5 clamp) and the decoded value within 0.02 rad of the mean
+                h = ACT_HALF if span < 1e-6 else SPAN
+                new = (v, v) if grp == "state" else (v - h, v + h)
                 why = "constant"
             elif d in hands:
-                new, why = (0.0, 1.0), "hand physical range"
+                new, why = ((0.0, 1.0) if lim is None else lim[grp][d]), "hand physical range"
             else:
                 continue
             changes[grp].append(dict(dim=d, rule=why, data_min=float(lo[d]), data_max=float(hi[d]), min=new[0], max=new[1]))
@@ -86,7 +142,7 @@ def install():
     g0 = BaseLerobotDataset.get_dataset_stats
 
     def get_dataset_stats(self, *a, **k):
-        st = apply(g0(self, *a, **k))
+        st = apply(g0(self, *a, **k), list(self.dataset_dirs))
         try:
             from fastwam.utils import misc
             p = os.path.join(misc.get_work_dir(), "hb_norm_v2.json")
