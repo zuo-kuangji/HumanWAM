@@ -1,0 +1,33 @@
+diff --git a/evaluation/baselines/train.py b/evaluation/baselines/train.py
+index ac2513d6..d2cb20be 100644
+--- a/evaluation/baselines/train.py
++++ b/evaluation/baselines/train.py
+@@ -70,7 +70,8 @@ Continuation (owner 2026-11-27, HumanWAM hb_training/protocol.yaml interface.con
+ hb_fastwam_cont.py): --init-from <run>/checkpoints/step-NNNNNN into a new --out loads that run's weights only (raw policy
+ and EMA from its train_state.pt when written at that step, else the saved EMA weights for both), then trains --steps
+ more steps with a fresh AdamW and schedule: peak --lr = 0.3 x the original peak (a peak equal to or above it is
+-refused), --warmup = 5 % of --steps, then the policy's cosine. Same policy configuration, data, augmentation and seed
++refused without --continuation-exception; owner 2026-11-28: the long FM-DiT v1 continuations to the scaled step
++count use the from-scratch peak and warm-up), --warmup = 5 % of --steps, then the policy's cosine. Same policy configuration, data, augmentation and seed
+ (checked). Checkpoints are named by the total step (e.g. a 12000-step run continued 2000 steps saves step-014000);
+ train_log, in-training MSE and the EMA decay also count the total steps; config.json training.continuation records
+ the source checkpoint (path, step, model.pt sha256, code commit) and the continuation's learning rate.
+@@ -411,7 +412,8 @@ def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentati
+     into the freshly built policy (and EMA) before training; the optimizer and the schedule start new. The run it
+     continues must have the same policy configuration, contract, cameras, image size, augmentation and training
+     episodes, and the continuation's peak learning rate must be below the original one (REPRODUCIBILITY.md: a
+-    continuation never reuses the original peak). Returns (record for config.training.continuation, original steps)."""
++    continuation never reuses the original peak) unless --continuation-exception records the owner's decision (owner
++    2026-11-28: long FM-DiT v1 continuations use the from-scratch peak). Returns (record for config.training.continuation, original steps)."""
+     import torch
+     from baselines.runtime import sha256 as file_sha256
+     src = args.init_from.expanduser().resolve()
+@@ -436,7 +438,7 @@ def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentati
+         raise SystemExit(f'--init-from {src}: the run differs in {", ".join(problems)}; a continuation trains the '
+                          'same model on the same data')
+     original_lr = float(before['training']['lr'])
+-    if not args.lr < original_lr:
++    if not args.lr < original_lr and not args.continuation_exception:
+         raise SystemExit(f'--init-from: --lr {args.lr} must be below the original peak {original_lr} (the protocol: '
+                          f'0.3 x, i.e. {0.3 * original_lr:g})')
+     step0 = int(before['step'])

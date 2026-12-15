@@ -1,0 +1,215 @@
+diff --git a/evaluation/baselines/check_flash_first_history.py b/evaluation/baselines/check_flash_first_history.py
+index 91ee50dc..f6d8acc9 100644
+--- a/evaluation/baselines/check_flash_first_history.py
++++ b/evaluation/baselines/check_flash_first_history.py
+@@ -13,7 +13,11 @@ meta/info.json, the H2 hand targets in another order than the state's hands) and
+     (debug/newton/h2_policy_adapters/baseline.py; with no valid row and with the runner's --first-history state row)
+     build the identical history and return the training path's chunk bit for bit, from a saved checkpoint;
+ (c) a checkpoint whose config has no `first_history` (every FLASH trained before 2026-11-29) is 'zero': no row means
+-    has_history False, the zero start, in the dataset, the runtime and the adapters.
++    has_history False, the zero start, in the dataset, the runtime and the adapters;
++(d) train.py's settings of an --init-from continuation (flash_run_settings): a 'zero' parent (no key) continues as
++    'zero' by default, a 'frame0' parent's row is reused (not recomputed), an explicit --flash first_history that
++    differs from the parent is recorded as a change, a training from scratch is 'frame0'; the policy-configuration
++    check accepts the inherited settings.
+ Prints one JSON line; exits 1 on a failure.
+ """
+ from __future__ import annotations
+@@ -74,6 +78,9 @@ def main():
+     from baselines.policies import PolicyConfig, build_policy
+     from baselines.runtime import BaselinePolicy, save_checkpoint
+     from baselines.adapters import make_model
++    spec = importlib.util.spec_from_file_location('hb_baselines_train', HERE / 'train.py')
++    train = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(train)
+ 
+     spec = importlib.util.spec_from_file_location('h2_baseline', REPO / 'debug/newton/h2_policy_adapters/baseline.py')
+     h2_adapter = importlib.util.module_from_spec(spec)
+@@ -229,6 +236,47 @@ def main():
+         # (the H2 runner's --first-history state row on a zero checkpoint stays the 2026-11-28 deployment-side
+         # exception: one valid row, not the zero start; not compared)
+         r['frame0_vs_zero_chunk_differs'] = bool(not np.array_equal(ref, ref0))
++
++        # (d) continuation settings (train.py), the parents' configs as saved above
++        def no_recompute():
++            raise AssertionError('the frame-0 row was recomputed')
++
++        def fresh():
++            return layout, [v + 1.0 for v in value]  # a recomputation would give other values
++
++        def run(given, parent, frame0_row):
++            st, rec = train.flash_run_settings(given, parent, frame0_row)
++            pol = dict(cfg.to_dict(), extra=dict(flash=st))
++            return st, rec, pol
++
++        p_zero = json.loads((folder0 / 'config.json').read_text())['policy']
++        p_frame0 = json.loads((folder / 'config.json').read_text())['policy']
++        st, rec, pol = run({}, p_zero['extra']['flash'], no_recompute)
++        r['cont_zero_parent_default'] = st['first_history']
++        check(st['first_history'] == 'zero' and st['first_history_state'] is None and not rec['changed']
++              and rec['source'].startswith('inherited') and train.same_policy_config(p_zero, pol),
++              f'{name}: continuation of a zero parent is not zero')
++        policy_c = build_policy(PolicyConfig.from_dict(pol), pretrained=False)
++        check(policy_c.first_history == 'zero', f'{name}: continued zero policy')
++        check(train.same_policy_config(p_zero, pol, ignore_first_history=False), f'{name}: resume check zero')
++        st, rec, pol = run({}, p_frame0['extra']['flash'], no_recompute)
++        r['cont_frame0_parent_default'] = st['first_history']
++        check(st['first_history'] == 'frame0' and st['first_history_state'] == layout
++              and st['first_history_value'] == value and not rec['changed'] and train.same_policy_config(p_frame0, pol),
++              f'{name}: continuation of a frame0 parent')
++        st, rec, pol = run({'first_history': 'frame0'}, p_zero['extra']['flash'], fresh)
++        r['cont_zero_parent_explicit_frame0'] = dict(this=st['first_history'], changed=rec['changed'])
++        check(st['first_history'] == 'frame0' and rec['changed'] and 'note' in rec
++              and rec['source'].startswith('--flash') and not train.same_policy_config(p_zero, pol)
++              and train.same_policy_config(p_zero, pol, ignore_first_history=True),
++              f'{name}: explicit switch not recorded')
++        st, rec, pol = run({'first_history': 'zero'}, p_frame0['extra']['flash'], no_recompute)
++        check(st['first_history'] == 'zero' and st['first_history_state'] is None and rec['changed'],
++              f'{name}: explicit zero on a frame0 parent')
++        st, rec, _ = run({}, None, fresh)
++        r['scratch_default'] = st['first_history']
++        check(st['first_history'] == 'frame0' and rec is None and st['first_history_state'] == layout,
++              f'{name}: from-scratch default')
+     print(json.dumps(dict(ok=not failures, failures=failures, **report)))
+     sys.exit(1 if failures else 0)
+ 
+diff --git a/evaluation/baselines/train.py b/evaluation/baselines/train.py
+index 3d56f592..bb5b697e 100644
+--- a/evaluation/baselines/train.py
++++ b/evaluation/baselines/train.py
+@@ -19,7 +19,9 @@ official seed), ResNet18 from scratch with GroupNorm trained at the full learnin
+ --backbone-lr-scale 1), diffusers' cosine schedule with a 500-step warm-up, Diffusion Policy's EMAModel decay as
+ upstream counts it, and its own items (FlashChunkDataset: the polynomial targets at the sampling stride, the executed
+ history; at an episode's first frame, from 2026-11-29, the frame-0 row replicated as upstream: first_history 'frame0',
+-its sources and the G1 start token computed here from the dataset and recorded in the checkpoint's config).
++its sources and the G1 start token computed here from the dataset and recorded in the checkpoint's config; an
++--init-from continuation keeps its parent's first_history - 'zero' without the key - and reuses a 'frame0' parent's
++row, unless --flash first_history=... is given, which its continuation record notes: flash_run_settings).
+ --flash KEY=VALUE changes a FLASH setting (flash.FLASH_DEFAULTS: stride, n_history, ...). Its augmentation
+ stream is seeded from the training seed, as every model's (ChunkDataset aug_seed; logged as HB_AUG_SEED=<seed>).
+ 
+@@ -148,10 +150,70 @@ def policy_default(policy: str, key: str):
+     return training_defaults(policy)[key]
+ 
+ 
+-def same_policy_config(saved: dict, current: dict) -> bool:
++FIRST_HISTORY_KEYS = ('first_history', 'first_history_state', 'first_history_value')
++
++
++def first_history_of(flash: dict | None) -> dict:
++    """The episode-start settings of a FLASH config (flash.py): a checkpoint without them (trained before 2026-11-29)
++    is 'zero'."""
++    flash = flash or {}
++    return dict(first_history=flash.get('first_history', 'zero'), first_history_state=flash.get('first_history_state'),
++                first_history_value=flash.get('first_history_value'))
++
++
++def flash_run_settings(given: dict, parent: dict | None, frame0_row):
++    """(FLASH settings of this run, first_history record of a continuation or None).
++
++    FLASH_DEFAULTS + `given` (--flash KEY=VALUE). first_history (owner 2026-11-29): a training from scratch defaults to
++    'frame0'; a continuation (`parent` = the --init-from checkpoint's policy.extra.flash) to the parent's ('zero' when
++    it has no key), a 'frame0' parent's first_history_state / first_history_value reused as they are (not recomputed).
++    Only an explicit --flash first_history=... sets another value; the record says so (changed, note). frame0_row():
++    (state, value) from this run's data, for a 'frame0' run that has none (from scratch, or switched explicitly)."""
++    settings = dict(FLASH_DEFAULTS, **given)
++    record = inherited = None
++    if parent is not None:
++        inherited = first_history_of(parent)
++        if 'first_history' not in given or given['first_history'] == inherited['first_history']:
++            settings.update({k: v for k, v in inherited.items() if k not in given})
++        record = dict(parent=inherited['first_history'], this=settings['first_history'],
++                      source=('--flash first_history (explicit)' if 'first_history' in given else
++                              'inherited from the --init-from checkpoint'))
++    recomputed = False
++    if settings['first_history'] == 'frame0' and settings['first_history_state'] is None:
++        state, value = frame0_row()
++        settings.update(first_history_state=state, first_history_value=value)
++        recomputed = True
++    if record is not None:
++        changed = first_history_of(settings) != inherited
++        record.update(changed=changed, recomputed_from_this_data=recomputed)
++        if changed:
++            record['note'] = (f"the episode-start history differs from the parent's ({inherited['first_history']} -> "
++                              f"{settings['first_history']}{', frame-0 row computed on this run' if recomputed else ''}"
++                              "), set explicitly with --flash; the parent was trained with its own")
++    return settings, record
++
++
++def _comparable_policy(policy: dict, drop_first_history: bool) -> dict:
++    """A policy configuration with FLASH's episode-start settings normalized (absent = 'zero') or left out."""
++    if policy.get('policy') != 'flash':
++        return policy
++    flash = dict((policy.get('extra') or {}).get('flash') or {})
++    normalized = first_history_of(flash)
++    for key in FIRST_HISTORY_KEYS:
++        flash.pop(key, None)
++    if not drop_first_history:
++        flash.update(normalized)
++    return dict(policy, extra=dict(policy.get('extra') or {}, flash=flash))
++
++
++def same_policy_config(saved: dict, current: dict, ignore_first_history: bool = False) -> bool:
+     """A saved policy configuration matches the current one; a field added to PolicyConfig after the save (absent
+-    from it) matches when the current value is that field's default (e.g. the ode_* fields for an older FM-DiT run)."""
++    from it) matches when the current value is that field's default (e.g. the ode_* fields for an older FM-DiT run).
++    FLASH's first_history settings compare normalized (a config without them is 'zero'); a continuation ignores them
++    (ignore_first_history: an explicit change is in its continuation record, flash_run_settings)."""
+     from dataclasses import MISSING, fields
++    saved = _comparable_policy(saved, ignore_first_history)
++    current = _comparable_policy(current, ignore_first_history)
+     defaults = {f.name: f.default for f in fields(PolicyConfig) if f.default is not MISSING}
+     return all(saved[k] == v if k in saved else (k in defaults and defaults[k] == v) for k, v in current.items()) \
+         and set(saved) <= set(current)
+@@ -429,8 +491,8 @@ def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentati
+         raise SystemExit('--init-from: give the continuation its own --out (the original run stays as it is)')
+     before = json.loads((src / 'config.json').read_text())
+     problems = []
+-    if not same_policy_config(before['policy'], pcfg.to_dict()):
+-        problems.append('policy configuration')
++    if not same_policy_config(before['policy'], pcfg.to_dict(), ignore_first_history=True):
++        problems.append('policy configuration')  # FLASH first_history: recorded by flash_run_settings
+     hands_switch = False  # owner 2026-11-28: a measured-hand G1 run continued on the commanded hands
+     if before['contract'] != contract.to_dict(cameras):
+         saved_c, want_c = before['contract'], contract.to_dict(cameras)
+@@ -688,19 +750,25 @@ def main():
+     if ode:  # the body part integrated as the ODE state: the contract's first action group (G1 token 64, H2 body 31)
+         _, first, last = contract.action[0]
+         overrides.setdefault('ode_body_dim', last - first)
++    first_history_record = None
+     if flash:
+-        settings = dict(FLASH_DEFAULTS, **{k: json.loads(v) for k, v in (i.split('=', 1) for i in args.flash)})
+-        if args.horizon is not None and args.horizon != settings['rows']:
+-            raise SystemExit('FLASH: the output rows are --flash rows=N, not --horizon')
+-        if settings['first_history'] == 'frame0' and settings['first_history_state'] is None:
++        def frame0_row():
+             # the episode-start history row (flash.py, owner 2026-11-29): its sources in the state, and the median
+             # frame-0 value of what no observation measures (the G1 token) over the training episodes
+             try:
+                 layout = first_history_layout(contract, dataset.info['features'])
+             except ValueError as error:
+                 raise SystemExit(f'FLASH first_history frame0: {error}')
+-            settings.update(first_history_state=layout,
+-                            first_history_value=first_history_start(lowdim, layout, train_pos))
++            return layout, first_history_start(lowdim, layout, train_pos)
++
++        parent_flash = None
++        if args.init_from:  # a continuation keeps its parent's episode start unless --flash first_history says so
++            parent_cfg = json.loads((args.init_from.expanduser() / 'config.json').read_text())['policy']
++            parent_flash = (parent_cfg.get('extra') or {}).get('flash') or {}
++        settings, first_history_record = flash_run_settings(
++            {k: json.loads(v) for k, v in (i.split('=', 1) for i in args.flash)}, parent_flash, frame0_row)
++        if args.horizon is not None and args.horizon != settings['rows']:
++            raise SystemExit('FLASH: the output rows are --flash rows=N, not --horizon')
+         base.update(FLASH_POLICY_FIELDS, horizon=int(settings['rows']), extra=dict(flash=settings))
+     elif args.flash:
+         raise SystemExit('--flash applies to --policy flash only')
+@@ -781,6 +849,8 @@ def main():
+         continuation, step0 = init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentation,
+                                                 episodes[:n_train], out, stats)
+         continuation['protocol'] = continuation_protocol
++        if first_history_record is not None:  # FLASH: the episode start inherited or explicitly changed
++            continuation['first_history'] = first_history_record
+     if resuming:
+         saved = torch.load(state_path, map_location='cpu', weights_only=False)
+         if not same_policy_config(saved['config']['policy'], pcfg.to_dict()):

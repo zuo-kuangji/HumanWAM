@@ -1,0 +1,183 @@
+diff --git a/evaluation/baselines/check_flash_adapter.py b/evaluation/baselines/check_flash_adapter.py
+index 40fb9326..acc4cabf 100644
+--- a/evaluation/baselines/check_flash_adapter.py
++++ b/evaluation/baselines/check_flash_adapter.py
+@@ -84,7 +84,7 @@ def main():
+             k = int(np.nonzero(ds.index == s + t)[0][0])
+             images, state, _, hist, has, dense, dense_valid = ds[k]
+             idx = np.arange(t - HISTORY_ROWS, t)
+-            past = lowdim['action'][s + np.clip(idx, 0, n - 1)].astype(np.float32)
++            past = lowdim['history'][s + np.clip(idx, 0, n - 1)].astype(np.float32)
+             valid = (idx >= 0).astype(np.float32)
+             past[idx < 0] = 0.0
+             obs = dict(images={c: frames[c][t] for c in base.cameras}, state=lowdim['state'][s + t],
+diff --git a/evaluation/baselines/data.py b/evaluation/baselines/data.py
+index 7ac0447c..89a632bb 100644
+--- a/evaluation/baselines/data.py
++++ b/evaluation/baselines/data.py
+@@ -40,6 +40,14 @@ class Contract:
+     action: tuple
+     action_space: str | None = None  # the G1 evaluation interface's action space, if any
+     body_dims: int = 0  # leading raw-radian body joint angles of the state (augmentation spec v2 perturbs these)
++    # the executed rows a policy conditions on (FLASH's history, the ODE policies' row before t), when they are not the
++    # action rows: g1_sonic_cmd trains on the commanded hands but conditions on the measured ones, as at deployment
++    # (the interface's past_actions = the token sent + the measured DFX6)
++    history: tuple | None = None
++
++    @property
++    def history_columns(self) -> tuple:
++        return self.history if self.history is not None else self.action
+ 
+     @property
+     def state_dim(self) -> int:
+@@ -50,21 +58,32 @@ class Contract:
+         return sum(end - start for _, start, end in self.action)
+ 
+     def to_dict(self, cameras=None) -> dict:
+-        return dict(name=self.name, robot=self.robot, cameras=list(cameras or self.cameras),
+-                    state=[list(s) for s in self.state], action=[list(a) for a in self.action],
+-                    state_dim=self.state_dim, action_dim=self.action_dim, action_space=self.action_space,
+-                    body_dims=self.body_dims)
++        out = dict(name=self.name, robot=self.robot, cameras=list(cameras or self.cameras),
++                   state=[list(s) for s in self.state], action=[list(a) for a in self.action],
++                   state_dim=self.state_dim, action_dim=self.action_dim, action_space=self.action_space,
++                   body_dims=self.body_dims)
++        if self.history is not None:
++            out['history'] = [list(h) for h in self.history]
++        return out
+ 
+ 
+ _G1_HANDS = (('observation.inspire_left_hand_state', 0, 6), ('observation.inspire_right_hand_state', 0, 6))
++# the INSPIRE commands the expert sent (same [0, 1] DFX6 openings, same finger order; thumb pitch / yaw = the measured
++# thumb bend / rotation). Owner 2026-11-27: every policy learns the commanded actions, hands included, never measured
++# states (a closing hand stops on the object while its command keeps closing: b6 holds 0.13-0.34 tighter).
++_G1_HAND_CMDS = (('teleop.inspire_left_hand_cmd', 0, 6), ('teleop.inspire_right_hand_cmd', 0, 6))
++_G1_STATE = (('observation.state', 0, 29), *_G1_HANDS, ('observation.projected_gravity', 0, 3))
+ _H2_STATE = (('observation.state', 0, 75), ('observation.projected_gravity', 0, 3))
+ _H2_ACTION = (('action.body_target', 0, 31), ('action.hands', 0, 44))
+ # body_dims: G1 observation.state[0:29] are the 29 body joints; H2 observation.state[0:31] are legs 6+6, waist 3,
+ # head 2, arms 7+7 (docs/unitree_h2_sharpa.md), then the Sharpa hands.
+ CONTRACTS = {c.name: c for c in (
+-    Contract('g1_sonic_dfx6', 'g1', ('ego_view', 'chest'),
+-             (('observation.state', 0, 29), *_G1_HANDS, ('observation.projected_gravity', 0, 3)),
++    Contract('g1_sonic_dfx6', 'g1', ('ego_view', 'chest'), _G1_STATE,
+              (('action.motion_token', 0, 64), *_G1_HANDS), action_space='sonic_dfx6', body_dims=29),
++    # owner 2026-11-27: the default G1 contract of every new training (the same sonic_dfx6 interface and 76 values)
++    Contract('g1_sonic_cmd', 'g1', ('ego_view', 'chest'), _G1_STATE,
++             (('action.motion_token', 0, 64), *_G1_HAND_CMDS), action_space='sonic_dfx6', body_dims=29,
++             history=(('action.motion_token', 0, 64), *_G1_HANDS)),
+     Contract('h2_sharpa', 'h2_sharpa', ('head', 'chest'), _H2_STATE, _H2_ACTION, body_dims=31),
+     Contract('h2_sharpa_planner', 'h2_sharpa', ('head', 'chest'), _H2_STATE,
+              (*_H2_ACTION, ('action.planner', 0, 7)), body_dims=31),
+@@ -123,7 +142,7 @@ class LeRobotDataset:
+ 
+     def check_contract(self, contract: Contract, cameras):
+         features = self.info['features']
+-        for column, start, end in (*contract.state, *contract.action):
++        for column, start, end in (*contract.state, *contract.action, *contract.history_columns):
+             if column not in features:
+                 raise KeyError(f'{self.root.name}: no column {column!r} (contract {contract.name})')
+             width = int(np.prod(features[column]['shape']))
+@@ -155,10 +174,12 @@ def parse_episodes(spec: str | None, available) -> list:
+ 
+ def load_lowdim(dataset: LeRobotDataset, contract: Contract, episodes) -> dict:
+     """State (N, state_dim) and action (N, action_dim) float32 of the episodes in order, plus each episode's start
+-    row, length and task text."""
++    row, length and task text; `history` (N, action_dim) is the executed rows a policy conditions on (the action rows
++    themselves unless the contract names other columns)."""
+     import pyarrow.parquet as pq
+-    columns = sorted({c for c, _, _ in (*contract.state, *contract.action)} | {'frame_index', 'task_index'})
+-    states, actions, starts, lengths, tasks, offset = [], [], [], [], set(), 0
++    columns = sorted({c for c, _, _ in (*contract.state, *contract.action, *contract.history_columns)}
++                     | {'frame_index', 'task_index'})
++    states, actions, histories, starts, lengths, tasks, offset = [], [], [], [], [], set(), 0
+     for episode in episodes:
+         table = pq.read_table(dataset.parquet(episode), columns=columns)
+         data = {c: np.asarray(table.column(c).to_pylist(), dtype=np.float64) for c in columns}
+@@ -171,14 +192,17 @@ def load_lowdim(dataset: LeRobotDataset, contract: Contract, episodes) -> dict:
+ 
+         states.append(pick(contract.state))
+         actions.append(pick(contract.action))
++        if contract.history is not None:
++            histories.append(pick(contract.history))
+         tasks.update(dataset.tasks[int(i)] for i in np.unique(data['task_index']))
+         starts.append(offset)
+         lengths.append(n)
+         offset += n
+     state, action = np.concatenate(states), np.concatenate(actions)
+-    if not (np.isfinite(state).all() and np.isfinite(action).all()):
++    history = np.concatenate(histories) if contract.history is not None else action
++    if not (np.isfinite(state).all() and np.isfinite(action).all() and np.isfinite(history).all()):
+         raise ValueError('non-finite state or action values')
+-    return dict(state=state, action=action, starts=np.asarray(starts), lengths=np.asarray(lengths),
++    return dict(state=state, action=action, history=history, starts=np.asarray(starts), lengths=np.asarray(lengths),
+                 episodes=list(episodes), tasks=sorted(tasks))
+ 
+ 
+@@ -197,7 +221,8 @@ def statistics(lowdim: dict, rows: np.ndarray, quantiles: bool = False) -> dict:
+ 
+ # Columns recorded in physical [0, 1] (the INSPIRE DFX6 openings): the ODE policies normalize them with these fixed
+ # bounds instead of the data's, as ODE Policy's G1 port does.
+-UNIT_RANGE_COLUMNS = ('observation.inspire_left_hand_state', 'observation.inspire_right_hand_state')
++UNIT_RANGE_COLUMNS = ('observation.inspire_left_hand_state', 'observation.inspire_right_hand_state',
++                      'teleop.inspire_left_hand_cmd', 'teleop.inspire_right_hand_cmd')
+ 
+ 
+ def unit_range_dims(contract: Contract) -> dict:
+@@ -360,7 +385,12 @@ class ChunkDataset:
+         k, rng = self._key(k)
+         i = int(self.index[k])
+         images, state = self._observation(i, rng=rng)
+-        item = images, state, torch.from_numpy(self.lowdim['action'][self.rows(i)])
++        rows = self.rows(i)
++        action = self.lowdim['action'][rows]
++        if self.lead and self.lowdim.get('history') is not None and self.lowdim['history'] is not self.lowdim['action']:
++            action = action.copy()  # the rows before t are executed rows (the contract's history columns)
++            action[:self.lead] = self.lowdim['history'][rows[:self.lead]]
++        item = images, state, torch.from_numpy(action)
+         return (*item, torch.from_numpy(self.valid(i))) if self.lead else item
+ 
+ 
+@@ -405,7 +435,8 @@ class FlashChunkDataset(ChunkDataset):
+         action = self.lowdim['action']
+         poly = action[np.clip(i + self.offsets, s0, e1 - 1)]
+         past = i - self.span + np.arange(self.span)
+-        history, has = history_rows(action[np.maximum(past, s0)], past >= s0, self.stride, self.n_history)
++        executed = self.lowdim.get('history', action)  # the measured hands under g1_sonic_cmd, as past_actions
++        history, has = history_rows(executed[np.maximum(past, s0)], past >= s0, self.stride, self.n_history)
+         out = [images, state, torch.from_numpy(np.ascontiguousarray(poly)), torch.from_numpy(history),
+                torch.tensor(bool(has))]
+         if self.with_dense:
+diff --git a/evaluation/baselines/train.py b/evaluation/baselines/train.py
+index a80d61a6..ac2513d6 100644
+--- a/evaluation/baselines/train.py
++++ b/evaluation/baselines/train.py
+@@ -151,11 +151,18 @@ def same_policy_config(saved: dict, current: dict) -> bool:
+ 
+ 
+ def git_commit():
++    """The code's commit: git HEAD, or outside a checkout (a tree copied file by file, e.g. onto the A800 NAS, which
++    cannot reach the private repository) the commit in <repo>/HB_CODE_COMMIT that the copier wrote and checked."""
+     try:
+         return subprocess.run(['git', '-C', str(REPO), 'rev-parse', 'HEAD'], capture_output=True, text=True,
+                               check=True).stdout.strip()
+     except Exception:  # noqa: BLE001 - outside a checkout
+-        return None
++        import re
++        try:
++            m = re.search(r'\b[0-9a-f]{7,40}\b', (REPO / 'HB_CODE_COMMIT').read_text())
++        except OSError:
++            return None
++        return m.group(0) if m else None
+ 
+ 
+ def git_dirty():
+@@ -590,7 +597,7 @@ def main():
+     fm2 = args.policy == 'fm_dit_v2'
+     defaults = training_defaults(args.policy)
+     horizon = defaults['horizon'] if args.horizon is None else args.horizon
+-    lead = POLICIES[args.policy].lead_rows
++    lead = int(getattr(POLICIES[args.policy], 'lead_rows', 0))  # FlashPolicy has none (no lead rows)
+     seed = defaults['seed'] if args.seed is None else args.seed
+     backbone_weights = defaults['backbone_weights'] if args.backbone_weights is None else args.backbone_weights
+     backbone_lr_scale = defaults['backbone_lr_scale'] if args.backbone_lr_scale is None else args.backbone_lr_scale

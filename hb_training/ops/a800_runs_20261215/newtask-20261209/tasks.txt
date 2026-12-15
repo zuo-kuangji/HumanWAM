@@ -1,0 +1,7 @@
+a12c a12 a12-parcel-through-bedroom-door-9b5c20c g1
+a4c a4 a4-garment-off-rack-v1-a9fc974 g1
+a28c a28 a28-cabinet-to-window-table-30hz-9fd6b15 g1
+b17c b17 b17-tray-carry-bar-v2-9c2b29b g1
+a16t a16 a16-drive-screw-f88436f h2
+a19t a19 a19-screw-bottle-99d7abe h2
+a2c a2 a2-cup-to-tray-ac1e122 g1

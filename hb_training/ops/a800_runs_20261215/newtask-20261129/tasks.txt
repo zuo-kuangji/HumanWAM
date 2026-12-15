@@ -1,0 +1,2 @@
+a15v3 a15-hitting-nail 139187e6 a15-hitting-nail-v3-139187e h2 head chest a17-unscrew-bottle-cropped-v4-f710531 h2_sharpa 13000
+c6v2 c6-bathroom-door-fetch-expert-v1 4d1182b2 c6-bathroom-door-fetch-v2-4d1182b g1 ego_view chest c6-bathroom-door-fetch-v1-3afba69 g1_sonic_cmd 46000

@@ -1,0 +1,762 @@
+diff --git a/evaluation/baselines/adapters.py b/evaluation/baselines/adapters.py
+index 24403bc9..e108a5b5 100644
+--- a/evaluation/baselines/adapters.py
++++ b/evaluation/baselines/adapters.py
+@@ -8,12 +8,33 @@ each earlier frame): FLASH for its polynomial history, the ODE policies the last
+ Output: the checkpoint's whole chunk (16 rows of action76, row 0 executed at the request's frame), `execution_steps`
+ rows of it executed before the next query (deploy.yml `config: execution_steps`, default the whole chunk; the runners
+ re-query after at most 12 rows), the request's seed for the sampling noise (FM-DiT, DP).
++
++Deployment-side fixes (2026-11-28, B7 green diagnosis; both off unless a deploy.yml entry's `config` sets them, and
++recorded in the server report, policy_server.json):
++- `state_mask_span: <float>`: every state dimension whose training range (config.json stats max - min) is below the
++  threshold is fed the value its normalizer maps to 0 (-offset / scale of the policy's state normalizer), whatever
++  the live value. A near-constant training dimension (e.g. the B7 green left-hand DFX values, span 0.0014, scale 1406)
++  otherwise turns a 0.002 sim-side offset into an out-of-range input of -2.7.
++- `start_history: <json file>` (FLASH, ODE): at a query with no valid executed row (the episode's first), one valid
++  history row is supplied instead of none: the file's `row76` token part with the hands measured at the query
++  (state44[29:41]; FLASH's and ODE's history rows carry the measured DFX6), as a training item one frame after the
++  episode start sees it. Relative paths resolve against the policy folder. Refused for a FLASH checkpoint trained
++  with first_history 'frame0' (2026-11-29), which does the same by itself: at a query with no valid executed row it
++  gets one valid row = its recorded start token (the median frame-0 token of its training episodes) + the measured
++  DFX6 of the query, exactly the row its training used at each episode's first frame (flash.py; no config needed).
+ """
+ from __future__ import annotations
+ 
++import hashlib
++import json
++from pathlib import Path
++
++import numpy as np
++
+ from .runtime import BaselinePolicy
+ 
+ WIDTH = {'sonic_dfx6': 76}
++HANDS = slice(29, 41)  # state44: the measured left and right DFX6, the hands of an executed history row
+ 
+ 
+ def require(condition, message):
+@@ -44,13 +65,71 @@ def make_model(policy_name: str):
+             self.info = dict(self.policy.info(), execution_steps=self.execution_steps,
+                              inputs='current frames + state44' + (' + executed-action history' if self.uses_history
+                                                                     else ''))
++            self.state_mask = None
++            if extra.get('state_mask_span') is not None:
++                self.state_mask = self._state_mask(float(extra['state_mask_span']))
++            self.start_token = None
++            if extra.get('start_history'):
++                self.start_token = self._start_history(extra['start_history'], Path(cfg['folder']))
++
++        def _state_mask(self, threshold):
++            stats = self.policy.config['stats']['state']
++            lo, hi = np.asarray(stats['min'], np.float64), np.asarray(stats['max'], np.float64)
++            dims = np.flatnonzero(hi - lo < threshold)
++            norm = getattr(self.policy.model, 'state_norm', None)
++            require(norm is not None and hasattr(norm, 'scale') and hasattr(norm, 'offset'),
++                    f'state_mask_span: {self.policy.name} has no affine state normalizer')
++            scale = norm.scale.detach().float().cpu().numpy().astype(np.float64)
++            offset = norm.offset.detach().float().cpu().numpy().astype(np.float64)
++            fill = (-offset / scale)[dims].astype(np.float32)
++            check = fill.astype(np.float64) * scale[dims] + offset[dims]
++            require(np.all(np.abs(check) < 1e-3), f'state_mask_span: fill values do not normalize to 0 ({check})')
++            self.info['state_mask'] = dict(
++                switch='state_mask_span', span_threshold=threshold, dims=[int(d) for d in dims],
++                train_min=[float(lo[d]) for d in dims], train_max=[float(hi[d]) for d in dims],
++                fill=[float(f) for f in fill], normalized_fill=[float(c) for c in check],
++                rule='state dims with training max - min < span_threshold are fed the value their state normalizer '
++                     'maps to 0, whatever the live value (deployment-side exception, 2026-11-28)')
++            return dims, fill
++
++        def _start_history(self, spec, folder):
++            require(self.uses_history, f'start_history: {self.policy.name} reads no executed-action history')
++            require(getattr(self.policy.model, 'first_history_source', None) is None,
++                    "start_history: this FLASH checkpoint was trained with first_history 'frame0' and carries its "
++                    'own episode-start row (flash.py); the deployment-side start row is for zero-start checkpoints')
++            path = Path(spec) if Path(spec).is_absolute() else folder/spec
++            data = json.loads(path.read_text())
++            row = np.asarray(data['row76'], np.float32)
++            require(row.shape == (self.policy.action_dim,) and np.isfinite(row).all(),
++                    f'start_history {path}: row76 has shape {row.shape}')
++            self.info['start_history'] = dict(
++                switch='start_history', file=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
++                dataset=data.get('dataset'), token_absmax=float(np.abs(row[:64]).max()),
++                token=[float(x) for x in row[:64]], hands='measured DFX6 of the query (state44[29:41]), as the '
++                'history rows of training and of the interface carry the measured opening; the file\'s hands unused',
++                rule='a query with no valid executed row gets this one valid row (has_history True / ODE start = '
++                     'this row) instead of the zero start (deployment-side exception, 2026-11-28)')
++            return row[:64].copy()
+ 
+         def get_action(self, obs):
++            state = obs['state']
++            if self.state_mask is not None:
++                dims, fill = self.state_mask
++                state = np.array(state, np.float32, copy=True).reshape(-1)
++                state[dims] = fill
+             if self.uses_history:
+-                action, _ = self.policy.predict(obs['images'], obs['state'], seed=obs['seed'],
+-                                                past_actions=obs['past_actions'], history_valid=obs['history_valid'])
++                past, valid = obs['past_actions'], obs['history_valid']
++                if self.start_token is not None and not (np.asarray(valid, np.float32).reshape(-1) > .5).any():
++                    hands = np.asarray(obs['state'], np.float32).reshape(-1)[HANDS]  # measured, never masked
++                    past = np.concatenate([self.start_token, hands])[None].astype(np.float32)
++                    valid = np.ones(1, np.float32)
++                # a 'frame0' FLASH (flash.py, 2026-11-29): no valid row -> its frame-0 row from the measured, unmasked
++                # state (the stored start token + state44[29:41]), as training; unchanged for every other checkpoint
++                past, valid = self.policy.start_history(obs['state'], past, valid)
++                action, _ = self.policy.predict(obs['images'], state, seed=obs['seed'],
++                                                past_actions=past, history_valid=valid)
+             else:
+-                action, _ = self.policy.predict(obs['images'], obs['state'], seed=obs['seed'])
++                action, _ = self.policy.predict(obs['images'], state, seed=obs['seed'])
+             return dict(action=action, execution_steps=self.execution_steps,
+                         sampling_steps=self.policy.sampling_steps)
+ 
+diff --git a/evaluation/baselines/check_flash_adapter.py b/evaluation/baselines/check_flash_adapter.py
+index acc4cabf..564f062a 100644
+--- a/evaluation/baselines/check_flash_adapter.py
++++ b/evaluation/baselines/check_flash_adapter.py
+@@ -78,7 +78,8 @@ def main():
+         H_ext = f['poly_prefix'] + f['n_action'] + f['poly_suffix'] + 2 * f['fit_pad']
+         offsets = (np.arange(H_ext) - (f['fit_pad'] + f['poly_prefix'])) * f['stride']
+         ds = FlashChunkDataset(lowdim, {}, base.cameras, hw, [pos], offsets=offsets, stride=f['stride'],
+-                               n_history=f['n_history'], rows=f['rows'], with_dense=True)
++                               n_history=f['n_history'], rows=f['rows'], with_dense=True,
++                               first=policy.first_history_source)  # a 'frame0' checkpoint's episode-start row
+         ds._maps, ds._pid = maps, __import__('os').getpid()
+         for t in ts:
+             k = int(np.nonzero(ds.index == s + t)[0][0])
+diff --git a/evaluation/baselines/check_flash_first_history.py b/evaluation/baselines/check_flash_first_history.py
+new file mode 100644
+index 00000000..91ee50dc
+--- /dev/null
++++ b/evaluation/baselines/check_flash_first_history.py
+@@ -0,0 +1,237 @@
++"""CPU check of FLASH's episode-start history (flash.py `first_history`, owner 2026-11-29), no dataset or GPU needed:
++
++    <baselines env>/bin/python -I evaluation/baselines/check_flash_first_history.py
++
++On synthetic episodes of the G1 contract g1_sonic_cmd and the H2 contract h2_sharpa (feature names as in their
++meta/info.json, the H2 hand targets in another order than the state's hands) and tiny FLASH networks it checks:
++
++(a) 'frame0' training items: at an episode's first frame has_history is True and the history is h0 replicated, h0
++    built from the frame-0 observation (G1: the median frame-0 token of the training episodes + state44[29:41]; H2:
++    observation.state75 in action75 order, the same mapping as h2_sharpa_policy_eval.py's state_to_action), never
++    from the anchor's own action row; the next frame keeps the edge padding of the executed row 0;
++(b) deployment = training at the first query: the G1 adapter (evaluation/baselines/adapters.py) and the H2 adapter
++    (debug/newton/h2_policy_adapters/baseline.py; with no valid row and with the runner's --first-history state row)
++    build the identical history and return the training path's chunk bit for bit, from a saved checkpoint;
++(c) a checkpoint whose config has no `first_history` (every FLASH trained before 2026-11-29) is 'zero': no row means
++    has_history False, the zero start, in the dataset, the runtime and the adapters.
++Prints one JSON line; exits 1 on a failure.
++"""
++from __future__ import annotations
++
++import importlib.util
++import json
++import os
++from pathlib import Path
++import sys
++import tempfile
++
++import numpy as np
++
++HERE = Path(__file__).resolve().parent
++REPO = HERE.parents[1]
++if str(HERE.parent) not in sys.path:
++    sys.path.insert(0, str(HERE.parent))
++
++HW = (32, 32)
++TINY = dict(hidden_dim=32, num_layers=1, num_heads=2, mlp_ratio=2.0, dropout=0.0, time_embed_dim=16,
++            num_inference_steps=1, backbone='resnet18', backbone_weights=None, backbone_norm='group')
++
++
++def features_of(contract, hand_order):
++    """meta/info.json features of the contract's columns: G1 and H2 joint names (H2 action.hands in `hand_order`)."""
++    body = [f'joint_{k}' for k in range(31)]
++    hands = [f'hand_{k}' for k in range(44)]
++    f = {'observation.projected_gravity': dict(shape=[3], names=['x', 'y', 'z']),
++         'action.motion_token': dict(shape=[64], names='motion_token')}
++    if contract.robot == 'g1':
++        f['observation.state'] = dict(shape=[41], names=[f'g1_{k}' for k in range(41)])
++        for side in ('left', 'right'):
++            names = [f'{side}_{d}' for d in ('pinky', 'ring', 'middle', 'index', 'thumb_bend', 'thumb_rotation')]
++            f[f'observation.inspire_{side}_hand_state'] = dict(shape=[6], names=names)
++            f[f'teleop.inspire_{side}_hand_cmd'] = dict(shape=[6], names=names)
++    else:
++        f['observation.state'] = dict(shape=[75], names=body + hands)
++        f['action.body_target'] = dict(shape=[31], names=body)
++        f['action.hands'] = dict(shape=[44], names=[hands[k] for k in hand_order])
++    return f
++
++
++def synthetic_lowdim(contract, rng, lengths=(9, 12, 10)):
++    n = sum(lengths)
++    state = rng.normal(size=(n, contract.state_dim)).astype(np.float32)
++    action = rng.normal(size=(n, contract.action_dim)).astype(np.float32)
++    history = rng.normal(size=(n, contract.action_dim)).astype(np.float32) if contract.history is not None else action
++    starts = np.cumsum([0, *lengths[:-1]])
++    return dict(state=state, action=action, history=history, starts=starts, lengths=np.asarray(lengths),
++                episodes=list(range(len(lengths))), tasks=['synthetic'])
++
++
++def main():
++    import torch
++    from baselines.data import (CONTRACTS, FlashChunkDataset, first_history_layout, first_history_start,
++                                statistics)
++    from baselines.flash import FLASH_DEFAULTS, FLASH_POLICY_FIELDS, first_history_source, flash_settings
++    from baselines.policies import PolicyConfig, build_policy
++    from baselines.runtime import BaselinePolicy, save_checkpoint
++    from baselines.adapters import make_model
++
++    spec = importlib.util.spec_from_file_location('h2_baseline', REPO / 'debug/newton/h2_policy_adapters/baseline.py')
++    h2_adapter = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(h2_adapter)
++
++    torch.manual_seed(0)
++    rng = np.random.default_rng(0)
++    report, failures = {}, []
++
++    def check(ok, what):
++        if not ok:
++            failures.append(what)
++        return bool(ok)
++
++    tmp = Path(tempfile.mkdtemp(prefix='flash_first_history_'))
++    for name in ('g1_sonic_cmd', 'h2_sharpa'):
++        contract = CONTRACTS[name]
++        r = report[name] = {}
++        hand_order = rng.permutation(44)
++        features = features_of(contract, hand_order)
++        layout = first_history_layout(contract, features)
++        if contract.robot == 'g1':
++            want = [-1] * 64 + list(range(29, 41))
++        else:  # h2_sharpa_policy_eval.py: state_to_action from the dataset names
++            names = features['observation.state']['names']
++            want = [names.index(n) for n in features['action.body_target']['names'] + features['action.hands']['names']]
++        r['layout_as_expected'] = check(layout == want, f'{name}: layout')
++        bad = json.loads(json.dumps(features))
++        if contract.robot == 'h2_sharpa':
++            bad['action.hands']['names'][0] = 'no_such_joint'
++        else:
++            bad['observation.inspire_left_hand_state']['names'] = None  # direct state columns need no names
++        try:
++            first_history_layout(contract, bad)
++            r['unmatched_name'] = 'accepted' if contract.robot == 'g1' else 'NOT REFUSED'
++            check(contract.robot == 'g1', f'{name}: an unmatched joint name was accepted')
++        except ValueError:
++            r['unmatched_name'] = 'refused'
++            check(contract.robot == 'h2_sharpa', f'{name}: refused')
++
++        lowdim = synthetic_lowdim(contract, rng)
++        train_pos = [0, 1]
++        value = first_history_start(lowdim, layout, train_pos)
++        if contract.robot == 'g1':
++            median = np.median(lowdim['history'][lowdim['starts'][train_pos], :64].astype(np.float64), axis=0)
++            check(np.allclose(value[:64], median) and not any(value[64:]), f'{name}: start token')
++        settings = dict(FLASH_DEFAULTS, first_history_state=layout, first_history_value=value)
++        cfg = PolicyConfig.from_dict(dict(policy='flash', n_cameras=2, state_dim=contract.state_dim,
++                                          action_dim=contract.action_dim, **dict(FLASH_POLICY_FIELDS, **TINY),
++                                          horizon=settings['rows'], extra=dict(flash=settings)))
++        policy = build_policy(cfg, pretrained=False).eval()
++        policy.fit_normalizers(statistics(lowdim, np.arange(len(lowdim['state']))))
++        fs = flash_settings(cfg)
++        H_ext = fs['poly_prefix'] + fs['n_action'] + fs['poly_suffix'] + 2 * fs['fit_pad']
++        offsets = (np.arange(H_ext) - (fs['fit_pad'] + fs['poly_prefix'])) * fs['stride']
++        total = int(lowdim['lengths'].sum())
++        maps = {c: rng.integers(0, 256, size=(total, *HW, 3), dtype=np.uint8) for c in contract.cameras}
++
++        def dataset(first):
++            ds = FlashChunkDataset(lowdim, {}, contract.cameras, HW, [0, 1, 2], offsets=offsets,
++                                   stride=fs['stride'], n_history=fs['n_history'], rows=fs['rows'],
++                                   with_dense=True, first=first)
++            ds._maps, ds._pid = maps, os.getpid()
++            return ds
++
++        # (a) training items of a 'frame0' FLASH
++        ds = dataset(first_history_source(fs))
++        s0 = int(lowdim['starts'][2])  # a held-out episode: h0 still from its own frame-0 state
++        _, _, _, hist0, has0, *_ = ds[int(np.nonzero(ds.index == s0)[0][0])]
++        state0 = lowdim['state'][s0]
++        h0 = np.where(np.asarray(layout) >= 0, state0[np.maximum(layout, 0)], value).astype(np.float32)
++        r['frame0_t0_has_history'] = check(bool(has0), f'{name}: has_history at t=0')
++        r['frame0_t0_is_h0'] = check(np.array_equal(hist0.numpy(), np.repeat(h0[None], fs['n_history'], 0)),
++                                     f'{name}: history at t=0 is h0 replicated')
++        check(not np.allclose(h0, lowdim['action'][s0]) and not np.allclose(h0, lowdim['history'][s0]),
++              f'{name}: h0 equals the anchor row')
++        _, _, _, hist1, has1, *_ = ds[int(np.nonzero(ds.index == s0 + 1)[0][0])]
++        r['frame0_t1_edge_padding'] = check(bool(has1) and np.array_equal(
++            hist1.numpy(), np.repeat(lowdim['history'][s0][None], fs['n_history'], 0)), f'{name}: t=1 edge padding')
++        plain = ds.plain()
++        plain._maps, plain._pid = maps, os.getpid()
++        check(all(torch.equal(a, b) for a, b in zip(ds[0][2:], plain[0][2:])), f'{name}: plain() differs')
++
++        # (b) deployment from a saved checkpoint
++        def save(pol, folder):
++            config = dict(policy=pol.cfg.to_dict(), contract=contract.to_dict(), image_hw=list(HW),
++                          task_text='synthetic', dataset=dict(name='synthetic'), training={}, step=0)
++            save_checkpoint(folder, pol, config)
++            return folder
++
++        def train_chunk(pol, item):
++            images, state, _, hist, has, *_ = item
++            with torch.inference_mode():
++                img = images[None].permute(0, 1, 4, 2, 3).float().div_(255.)
++                out, _ = pol.predict(img, state[None], hist[None], has[None])
++            return out[0].numpy()
++
++        def first_query(pol_dir, item_state, s):
++            """Chunks of the deployed adapter at the first query of episode starting at s (no executed row)."""
++            images = {c: maps[c][s] for c in contract.cameras}
++            past, valid = np.zeros((40, contract.action_dim), np.float32), np.zeros(40, np.float32)
++            base = BaselinePolicy(pol_dir, device='cpu', policy='flash')
++            hist, has = base.history(*base.start_history(item_state, past, valid))
++            out = dict(history=hist[0].numpy(), has=bool(has[0]))
++            if contract.robot == 'g1':
++                adapter = make_model('flash')(dict(checkpoint_path=str(pol_dir), device='cpu', action_space='sonic_dfx6',
++                                                   task='synthetic', config={}))
++                out['chunks'] = [adapter.get_action(dict(images=images, state=item_state, past_actions=past,
++                                                         history_valid=valid, seed=0))['action']]
++            else:
++                adapter = h2_adapter.Policy(dict(checkpoint=str(pol_dir), policy='flash'), 'cpu')
++                runner = past.copy(), valid.copy()  # --first-history state: one valid row, state75 in action75 order
++                names = features['observation.state']['names']
++                state_to_action = np.array([names.index(n) for n in features['action.body_target']['names']
++                                            + features['action.hands']['names']])
++                runner[0][-1], runner[1][-1] = np.asarray(item_state, np.float32)[:75][state_to_action], 1.
++                out['runner_row_is_h0'] = np.array_equal(runner[0][-1], base.model.first_history_row(item_state))
++                out['chunks'] = [adapter.act(images, item_state, past, valid, 0)[0],
++                                 adapter.act(images, item_state, *runner, 0)[0]]
++            return out
++
++        folder = save(policy, tmp / f'{name}_frame0')
++        item = ds[int(np.nonzero(ds.index == s0)[0][0])]
++        dep = first_query(folder, lowdim['state'][s0], s0)
++        loaded = BaselinePolicy(folder, device='cpu', policy='flash').model
++        ref = train_chunk(loaded, item)
++        r['deploy_history_equals_training'] = check(dep['has'] and np.array_equal(dep['history'], item[3].numpy()),
++                                                    f'{name}: deployment history differs from training')
++        r['deploy_chunks_equal_training'] = check(all(np.array_equal(c, ref) for c in dep['chunks']),
++                                                  f'{name}: deployed chunk differs from the training path')
++        if 'runner_row_is_h0' in dep:
++            r['runner_first_history_state_row_is_h0'] = check(dep['runner_row_is_h0'], f'{name}: runner row')
++
++        # (c) a config without first_history = 'zero'
++        old = {k: v for k, v in settings.items() if not k.startswith('first_history')}
++        cfg0 = PolicyConfig.from_dict(dict(cfg.to_dict(), extra=dict(flash=old)))
++        policy0 = build_policy(cfg0, pretrained=False).eval()
++        policy0.load_state_dict(policy.state_dict())
++        r['no_key_is_zero'] = check(policy0.first_history == 'zero' and policy0.first_history_source is None,
++                                    f'{name}: missing key is not zero')
++        ds0 = dataset(policy0.first_history_source)
++        item0 = ds0[int(np.nonzero(ds0.index == s0)[0][0])]
++        r['zero_t0_has_history'] = bool(item0[4])
++        check(not bool(item0[4]) and not item0[3].abs().sum(), f'{name}: zero start item')
++        folder0 = save(policy0, tmp / f'{name}_zero')
++        check('first_history' not in json.loads((folder0 / 'config.json').read_text())['policy']['extra']['flash'],
++              f'{name}: the zero checkpoint config has the key')
++        dep0 = first_query(folder0, lowdim['state'][s0], s0)
++        ref0 = train_chunk(BaselinePolicy(folder0, device='cpu', policy='flash').model, item0)
++        r['zero_deploy_has_history'] = dep0['has']
++        r['zero_deploy_chunks_equal_training'] = check(
++            not dep0['has'] and np.array_equal(dep0['chunks'][0], ref0), f'{name}: zero deployment')
++        # (the H2 runner's --first-history state row on a zero checkpoint stays the 2026-11-28 deployment-side
++        # exception: one valid row, not the zero start; not compared)
++        r['frame0_vs_zero_chunk_differs'] = bool(not np.array_equal(ref, ref0))
++    print(json.dumps(dict(ok=not failures, failures=failures, **report)))
++    sys.exit(1 if failures else 0)
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/evaluation/baselines/check_flash_parity.py b/evaluation/baselines/check_flash_parity.py
+index 521df807..46d3ac66 100644
+--- a/evaluation/baselines/check_flash_parity.py
++++ b/evaluation/baselines/check_flash_parity.py
+@@ -62,7 +62,7 @@ def main():
+ 
+     torch.manual_seed(0)
+     Da, Ds, H, W = 76, 44, 48, 64
+-    f = dict(FLASH_DEFAULTS, stride=a.stride)
++    f = dict(FLASH_DEFAULTS, stride=a.stride, first_history='zero')  # the episode-start row is not compared here
+     cfg = PolicyConfig.from_dict(dict(policy='flash', n_cameras=2, state_dim=Ds, action_dim=Da, horizon=f['rows'],
+                                       **FLASH_POLICY_FIELDS, extra=dict(flash=f)))
+     ours = build_policy(cfg, pretrained=False).eval()
+diff --git a/evaluation/baselines/data.py b/evaluation/baselines/data.py
+index 89a632bb..97b3f435 100644
+--- a/evaluation/baselines/data.py
++++ b/evaluation/baselines/data.py
+@@ -238,6 +238,62 @@ def unit_range_dims(contract: Contract) -> dict:
+     return out
+ 
+ 
++# History values that no observation measures (the G1 SONIC motion token: a latent): a FLASH 'frame0' history row
++# takes a fixed value for them (flash.py, first_history)
++LATENT_COLUMNS = ('action.motion_token',)
++
++
++def _feature_names(features: dict, column: str):
++    names = (features.get(column) or {}).get('names')
++    width = int(np.prod(features[column]['shape'])) if column in features else 0
++    return list(names) if isinstance(names, (list, tuple)) and len(names) == width else None
++
++
++def first_history_layout(contract: Contract, features: dict) -> list:
++    """For each value of the contract's history row, the index in the contract's state that measures it at the same
++    frame, or -1 for a LATENT_COLUMNS value: the sources of FLASH's frame-0 history row (flash.first_history_row).
++
++    A history column that is itself a state column (the measured G1 DFX6, state44[29:41]) maps onto it; any other
++    (the H2 action75 targets body_target31 | hands44) is matched by joint name (meta/info.json `names`) to exactly one
++    state value (H2: observation.state75; the matching of debug/newton/h2_sharpa_policy_eval.py `state_to_action`).
++    A value with no unique match is an error: pass --flash first_history='"zero"' to train without it."""
++    state_index, offset = {}, 0
++    for column, start, end in contract.state:
++        for j in range(start, end):
++            state_index[(column, j)] = offset + j - start
++        offset += end - start
++    by_name = {}
++    for column, start, end in contract.state:
++        names = _feature_names(features, column)
++        for j in range(start, end):
++            if names is not None:
++                by_name.setdefault(names[j], []).append(state_index[(column, j)])
++    out = []
++    for column, start, end in contract.history_columns:
++        names = _feature_names(features, column)
++        for j in range(start, end):
++            if (column, j) in state_index:
++                out.append(state_index[(column, j)])
++            elif column in LATENT_COLUMNS:
++                out.append(-1)
++            else:
++                hits = by_name.get(names[j], []) if names is not None else []
++                if len(hits) != 1:
++                    what = f'{column}[{j}]' + (f' ({names[j]!r})' if names is not None else ' (no names in info.json)')
++                    raise ValueError(f'contract {contract.name}: history value {what} matches {len(hits)} state '
++                                     "values by name; FLASH's frame-0 history needs exactly one")
++                out.append(hits[0])
++    return out
++
++
++def first_history_start(lowdim: dict, layout, positions) -> list:
++    """The fixed values of FLASH's frame-0 history row: for each -1 of `layout` the element-wise median of that value
++    at the first frame of the episodes `positions` (the training episodes); 0 where the row reads the state."""
++    first = lowdim['history'][lowdim['starts'][list(positions)]].astype(np.float64)
++    median = np.median(first, axis=0)
++    return [float(median[d]) if src < 0 else 0.0 for d, src in enumerate(layout)]
++
++
+ # -- frame cache --------------------------------------------------------------------------------------------------
+ def _decode_into(job):
+     path, out_path, total, start, length, hw = job
+@@ -402,14 +458,18 @@ class FlashChunkDataset(ChunkDataset):
+     - poly (H_ext, action_dim): the action rows at `offsets` frames from the anchor (the polynomial's extended grid,
+       `stride` frames apart), clamped to the episode (FLASH's edge padding);
+     - history (n_history, action_dim), has_history: flash.history_rows over the `span` executed rows before the anchor
+-      (rows before the episode start invalid), the same function the adapter applies to past_actions;
++      (rows before the episode start invalid), the same function the adapter applies to past_actions; at the
++      episode's first frame (no executed row) with `first` (flash.first_history_source of a 'frame0' FLASH) the
++      frame-0 row flash.first_history_row(first, recorded state of that frame) replicated, has_history True (the
++      recorded state, not the augmented one: history labels are never augmented); without it the zero start;
+     - dense (rows, action_dim), dense_valid: the recorded 30 Hz rows from the anchor (offline check only).
+ 
+     aug_seed: as ChunkDataset (the same seeded stream)."""
+ 
+     def __init__(self, lowdim, frames, cameras, hw, positions, *, offsets, stride, n_history, rows, body_dims=0,
+-                 aug_seed=None, with_dense=False):
++                 aug_seed=None, with_dense=False, first=None):
+         super().__init__(lowdim, frames, cameras, hw, rows, positions, body_dims=body_dims)
++        self.first = first
+         self.offsets = np.asarray(offsets, dtype=np.int64)
+         self.stride, self.n_history, self.n_rows = int(stride), int(n_history), int(rows)
+         self.span = (self.n_history - 1) * self.stride + 1
+@@ -423,11 +483,11 @@ class FlashChunkDataset(ChunkDataset):
+     def plain(self):
+         return FlashChunkDataset(self.lowdim, self.paths, self.cameras, self.hw, self.positions, offsets=self.offsets,
+                                  stride=self.stride, n_history=self.n_history, rows=self.n_rows,
+-                                 with_dense=self.with_dense)
++                                 with_dense=self.with_dense, first=self.first)
+ 
+     def __getitem__(self, k):
+         import torch
+-        from .flash import history_rows
++        from .flash import first_history_row, history_rows
+         k, rng = self._key(k)
+         i = int(self.index[k])
+         s0, e1 = int(self.start[i]), int(self.end[i])
+@@ -436,7 +496,10 @@ class FlashChunkDataset(ChunkDataset):
+         poly = action[np.clip(i + self.offsets, s0, e1 - 1)]
+         past = i - self.span + np.arange(self.span)
+         executed = self.lowdim.get('history', action)  # the measured hands under g1_sonic_cmd, as past_actions
+-        history, has = history_rows(executed[np.maximum(past, s0)], past >= s0, self.stride, self.n_history)
++        first = (first_history_row(self.first, self.lowdim['state'][s0]) if self.first is not None and i == s0
++                 else None)
++        history, has = history_rows(executed[np.maximum(past, s0)], past >= s0, self.stride, self.n_history,
++                                    first_row=first)
+         out = [images, state, torch.from_numpy(np.ascontiguousarray(poly)), torch.from_numpy(history),
+                torch.tensor(bool(has))]
+         if self.with_dense:
+diff --git a/evaluation/baselines/flash.py b/evaluation/baselines/flash.py
+index 9dd5d70a..b3c17290 100644
+--- a/evaluation/baselines/flash.py
++++ b/evaluation/baselines/flash.py
+@@ -15,8 +15,20 @@ What the humanoid interface changes (owner decisions 2026-11-24, recorded in eve
+   measured INSPIRE openings (12). The history is therefore the *executed* action rows - the token sent at each frame
+   and the opening measured at it, the interface's `past_actions` - ending one frame before the query (row t-1: the
+   token of frame t is what the policy is asked for). Training reads the same dataset rows. `n_history` points at the
+-  sampling stride; rows before the episode start repeat its first row (FLASH's edge padding); with no row at all (the
+-  episode's first frame) the flow starts from the zero coefficients, in training as at deployment.
++  sampling stride; rows before the episode start repeat its first row (FLASH's edge padding).
++- **Episode start (`first_history`, owner 2026-11-29).** With no executed row at all (the episode's first frame, the
++  first query of a rollout) upstream still has a history: its dataset pads the n_obs_steps window with the first
++  frame and its runner repeats the first observation. `'frame0'` (the default of every new training) does the same:
++  the history is one row h0 replicated over the n_history points (has_history True), built from the frame's
++  OBSERVATION only (never the anchor's own action row): every history value that the state measures is taken from
++  the state (`first_history_state`: its index in the contract's state; G1 the measured DFX6 = state44[29:41], H2
++  action75 = observation.state75 matched by joint name, data.first_history_layout), and the value that nothing
++  measures (the G1 SONIC token) is a fixed start (`first_history_value`: the element-wise median of the frame-0
++  tokens of the training episodes, computed once by train.py). Both lists are recorded in the checkpoint's config, and
++  the deployment (runtime.BaselinePolicy.start_history, used by the G1 and H2 adapters) builds the same h0 from the
++  first query's measured state. A checkpoint whose config has no `first_history` (every FLASH checkpoint trained
++  before 2026-11-29) is `'zero'`: no row means has_history False and the flow starts from the zero coefficients, in
++  training as at deployment, exactly as it was trained and evaluated.
+ - **Sampling stride.** The model's points are `stride` dataset frames apart (30 Hz data: stride 2 = 67 ms, the paper's
+   4 x 15 ms = 60 ms). Every dataset frame is an anchor (FLASH's converter keeps only every stride-th frame: one phase
+   of the same sparse data).
+@@ -45,7 +57,12 @@ from .nets import IMAGENET_MEAN, IMAGENET_STD, Mlp, SinusoidalPosEmb, replace_ba
+ # configs/policy_config/flash.yaml (+ default_runner.yaml horizon 16 / n_obs 8 / n_action 8), owner 2026-11-24 stride 2
+ FLASH_DEFAULTS = dict(stride=2, n_history=8, n_action=8, rows=16, poly_order=6, fit_pad=1, boundary_constraint=True,
+                       poly_prefix=1, poly_suffix=1, history_noise_std=0.5, history_reg_lambda=0.1,
+-                      consistency_weight=1.0, solver='euler')
++                      consistency_weight=1.0, solver='euler',
++                      # the history at the episode start (module docstring; owner 2026-11-29): 'frame0' (new trainings)
++                      # or 'zero'; train.py fills the frame-0 row's sources (one entry per action value: the state
++                      # index it is read from, -1 for a fixed value) and its fixed values (0 where read from the state)
++                      first_history='frame0', first_history_state=None, first_history_value=None)
++FIRST_HISTORY = ('frame0', 'zero')
+ # PolicyConfig fields of a FLASH run (flash.yaml + default_train.yaml): DiT 512 x 4 x 8, dropout 0, time embedding
+ # 256, one inference step, ResNet18 from scratch with GroupNorm, one per camera
+ FLASH_POLICY_FIELDS = dict(hidden_dim=512, num_layers=4, num_heads=8, mlp_ratio=4.0, dropout=0.0, time_embed_dim=256,
+@@ -59,13 +76,41 @@ def flash_settings(cfg) -> dict:
+     if unknown:
+         raise KeyError(f'unknown FLASH settings {unknown}; known: {sorted(FLASH_DEFAULTS)}')
+     out = dict(FLASH_DEFAULTS, **given)
++    if 'first_history' not in given:  # a checkpoint trained before 2026-11-29: the zero start it was trained with
++        out['first_history'] = 'zero'
+     if out['solver'] not in ('euler', 'midpoint'):
+         raise ValueError(f"solver {out['solver']!r}")
+     if out['poly_prefix'] is None or int(out['poly_prefix']) < 0:
+         raise ValueError('this port implements poly_prefix >= 0 (flash.yaml: 1)')
++    if out['first_history'] not in FIRST_HISTORY:
++        raise ValueError(f"first_history {out['first_history']!r}, expected one of {FIRST_HISTORY}")
++    if out['first_history'] == 'frame0':
++        index, value = out['first_history_state'], out['first_history_value']
++        if index is None or value is None or len(index) != len(value):
++            raise ValueError("first_history 'frame0' needs first_history_state and first_history_value of the same "
++                             'length (train.py fills them from the dataset)')
+     return out
+ 
+ 
++def first_history_source(settings: dict):
++    """(state index (Da,) int64, fixed value (Da,) float32) of the frame-0 history row of a 'frame0' FLASH, else
++    None ('zero')."""
++    if settings['first_history'] != 'frame0':
++        return None
++    return (np.asarray(settings['first_history_state'], np.int64),
++            np.asarray(settings['first_history_value'], np.float32))
++
++
++def first_history_row(source, state) -> np.ndarray:
++    """h0 (Da,) float32: the history row of a frame with no executed row before it, from that frame's state: value d
++    is state[index[d]], or the fixed value[d] where index[d] is -1."""
++    index, value = source
++    state = np.asarray(state, np.float32).reshape(-1)
++    if index.max(initial=-1) >= len(state):
++        raise ValueError(f'first_history_state reads state index {int(index.max())}, the state has {len(state)}')
++    return np.where(index >= 0, state[np.maximum(index, 0)], value).astype(np.float32)
++
++
+ # --- networks: utils/models/flow_net.py and positional_embedding.py of FLASH-Policy ------------------------------
+ class RotaryPosEmbFlash(nn.Module):
+     """torchtune RoPE as FLASH builds it: `dim` = the model width, its dim/2 frequencies split over the heads, pairs
+@@ -215,19 +260,26 @@ def legendre_basis(s: torch.Tensor, degree: int):
+     return P, 2 * dP, 4 * d2P
+ 
+ 
+-def history_rows(rows, valid, stride: int, n_history: int):
++def history_rows(rows, valid, stride: int, n_history: int, first_row=None):
+     """The FLASH history of one query from its executed rows.
+ 
+     rows (N, D) and valid (N,): consecutive frames ending at the frame before the query (row N - 1 = t - 1), a valid
+     contiguous suffix (the interface's past_actions / history_valid; the dataset's rows before an anchor). Returns
+     (history (n_history, D) float32 at frames t-1-(n_history-1-j)*stride, has_history bool): a point before the first
+-    valid row repeats that row (FLASH's edge padding); with no valid row has_history is False (zero start)."""
++    valid row repeats that row (FLASH's edge padding). With no valid row: `first_row` (D,) given (a 'frame0' FLASH:
++    first_history_row of the query frame) -> that row at every point, has_history True; else has_history False (the
++    zero start of a 'zero' FLASH)."""
+     rows = np.asarray(rows, dtype=np.float32)
+     valid = np.asarray(valid, dtype=bool).reshape(-1)
+     span = (n_history - 1) * stride + 1
+     if len(rows) < span or len(valid) != len(rows):
+         raise ValueError(f'need >= {span} history rows (stride {stride} x {n_history} points), got {rows.shape}')
+     if not valid.any():
++        if first_row is not None:
++            first_row = np.asarray(first_row, np.float32).reshape(-1)
++            if first_row.shape != (rows.shape[1],) or not np.isfinite(first_row).all():
++                raise ValueError(f'first_row {first_row.shape}: expected {rows.shape[1]} finite values')
++            return np.repeat(first_row[None], n_history, axis=0), True
+         return np.zeros((n_history, rows.shape[1]), np.float32), False
+     first = int(np.argmax(valid))
+     if not valid[first:].all():
+@@ -241,7 +293,8 @@ class FlashPolicy(nn.Module):
+ 
+     Training: compute_loss(images, state, poly, history, has_history) with poly (B, H_ext, Da) the physical action
+     rows at the polynomial's extended grid (anchor index fit_pad + poly_prefix, `stride` frames apart, clamped at the
+-    episode's ends), history (B, n_history, Da) from history_rows. Inference: predict(images, state, history,
++    episode's ends), history (B, n_history, Da) from history_rows (at an episode start: first_history_row
++    replicated for 'frame0', the zero start for 'zero'). Inference: predict(images, state, history,
+     has_history) -> the physical (B, rows, Da) chunk at 30 Hz from the query frame, and the normalized coefficients."""
+     name = 'flash'
+     backbone_prefix = 'obs_encoder.rgb.'
+@@ -261,6 +314,11 @@ class FlashPolicy(nn.Module):
+         self.history_reg_lambda = float(f['history_reg_lambda'])
+         self.consistency_weight = float(f['consistency_weight'])
+         self.solver = f['solver']
++        self.first_history = f['first_history']
++        self.first_history_source = first_history_source(f)  # None for a 'zero' FLASH
++        if self.first_history_source is not None and len(self.first_history_source[0]) != cfg.action_dim:
++            raise ValueError(f'first_history_state has {len(self.first_history_source[0])} entries, the action '
++                             f'{cfg.action_dim}')
+         if cfg.horizon != self.rows:
+             raise ValueError(f'PolicyConfig.horizon {cfg.horizon} must equal the FLASH output rows {self.rows}')
+         C = self.num_coeff = self.poly_order + 1
+@@ -321,6 +379,10 @@ class FlashPolicy(nn.Module):
+         """Executed rows a query needs: (n_history - 1) * stride + 1."""
+         return (self.n_history - 1) * self.stride + 1
+ 
++    def first_history_row(self, state):
++        """h0 (Da,) of a query with no executed row before it, from its physical state ('frame0'); None ('zero')."""
++        return None if self.first_history_source is None else first_history_row(self.first_history_source, state)
++
+     def extended_offsets(self) -> np.ndarray:
+         """Frame offsets from the anchor of the extended polynomial grid (for the training targets)."""
+         return (np.arange(self.H_ext) - self.anchor) * self.stride
+diff --git a/evaluation/baselines/inloop.py b/evaluation/baselines/inloop.py
+index 5274e48a..50384784 100644
+--- a/evaluation/baselines/inloop.py
++++ b/evaluation/baselines/inloop.py
+@@ -93,7 +93,8 @@ def install(code_dir, task, run_dir, get_model, contract, cameras, hw, lowdim, p
+                 valid = np.zeros(len(rows), bool)
+                 if len(past):
+                     rows[-len(past):], valid[-len(past):] = past, True
+-                h, ok = history_rows(rows[-span:], valid[-span:], model.stride, model.n_history)
++                h, ok = history_rows(rows[-span:], valid[-span:], model.stride, model.n_history,
++                                     first_row=model.first_history_row(q['state']))  # 'frame0': h0 at t = 0
+                 hist.append(h)
+                 has.append(ok)
+             extra = (torch.from_numpy(np.stack(hist)).to(device), torch.tensor(has, device=device))
+diff --git a/evaluation/baselines/runtime.py b/evaluation/baselines/runtime.py
+index 49eb0a4b..67b895a6 100644
+--- a/evaluation/baselines/runtime.py
++++ b/evaluation/baselines/runtime.py
+@@ -111,10 +111,25 @@ class BaselinePolicy:
+                    training_data=self.config.get('dataset', {}).get('name'))
+         if self.name == 'flash':
+             out['flash'] = dict(self.model.flash, history_rows=self.model.history_span)
++            out['first_history'] = ('no executed row: the frame-0 row from the query state, replicated (has_history '
++                                    'True)' if self.model.first_history == 'frame0' else
++                                    'no executed row: has_history False, the zero start')
+         if self.uses_previous:
+             out['starts_from'] = 'the body part of the row executed at t-1, else the normalized-zero BOS'
+         return out
+ 
++    def start_history(self, state, past_actions, history_valid):
++        """(past_actions, history_valid) of a query, with the episode-start row of a 'frame0' FLASH (flash.py) when
++        no row is valid: one valid row, first_history_row of the query's physical state (history_rows replicates it,
++        as training does at an episode's first frame). Unchanged otherwise ('zero' FLASH, other policies, a query
++        that has an executed row, e.g. the H2 runner's --first-history state row)."""
++        if self.name != 'flash' or self.model.first_history_source is None:
++            return past_actions, history_valid
++        if past_actions is not None and history_valid is not None and                 (np.asarray(history_valid, np.float32).reshape(-1) > 0.5).any():
++            return past_actions, history_valid
++        row = self.model.first_history_row(np.asarray(state, np.float32).reshape(-1))
++        return row[None].astype(np.float32), np.ones(1, np.float32)
++
+     def history(self, past_actions, history_valid):
+         """FLASH: (history (1, n_history, Da), has_history (1,)) tensors from the executed rows before the query
+         (past_actions (N, Da) oldest first, row N-1 = frame t-1; history_valid (N,) a contiguous valid suffix)."""
+@@ -146,7 +161,8 @@ class BaselinePolicy:
+         """(action (horizon, action_dim) float32 physical, normalized form (FLASH: the polynomial coefficients)).
+         The ODE policies (`uses_previous`) start from `previous`, the physical action row executed at the frame before
+         (else the last row of past_actions when history_valid marks it; with neither, their BOS). FLASH needs
+-        past_actions / history_valid (the interface's executed rows before the query). The others ignore all three."""
++        past_actions / history_valid (the interface's executed rows before the query; a 'frame0' FLASH builds its
++        episode-start row from `state` when none is valid, start_history). The others ignore all three."""
+         torch = self.torch
+         state = np.asarray(state, np.float32).reshape(-1)
+         if state.shape != (self.state_dim,) or not np.isfinite(state).all():
+@@ -166,6 +182,8 @@ class BaselinePolicy:
+         if self.name == 'flash':
+             if past_actions is None or history_valid is None:
+                 raise ValueError('FLASH needs past_actions and history_valid (the executed rows before the query)')
++            # a 'frame0' FLASH without a valid row: h0 from this state (the adapters pass it from the unmasked state)
++            past_actions, history_valid = self.start_history(state, past_actions, history_valid)
+             args = self.history(past_actions, history_valid)
+         generator = torch.Generator(device=self.device)
+         generator.manual_seed(int(seed) % (2 ** 63 - 1))
+diff --git a/evaluation/baselines/train.py b/evaluation/baselines/train.py
+index b113559a..3d56f592 100644
+--- a/evaluation/baselines/train.py
++++ b/evaluation/baselines/train.py
+@@ -18,7 +18,9 @@ default_train.yaml + flash.yaml) where the defaults differ: seed 42 (upstream's;
+ official seed), ResNet18 from scratch with GroupNorm trained at the full learning rate (--backbone-weights none,
+ --backbone-lr-scale 1), diffusers' cosine schedule with a 500-step warm-up, Diffusion Policy's EMAModel decay as
+ upstream counts it, and its own items (FlashChunkDataset: the polynomial targets at the sampling stride, the executed
+-history). --flash KEY=VALUE changes a FLASH setting (flash.FLASH_DEFAULTS: stride, n_history, ...). Its augmentation
++history; at an episode's first frame, from 2026-11-29, the frame-0 row replicated as upstream: first_history 'frame0',
++its sources and the G1 start token computed here from the dataset and recorded in the checkpoint's config).
++--flash KEY=VALUE changes a FLASH setting (flash.FLASH_DEFAULTS: stride, n_history, ...). Its augmentation
+ stream is seeded from the training seed, as every model's (ChunkDataset aug_seed; logged as HB_AUG_SEED=<seed>).
+ 
+ ODE-MLP / ODE-DiT (--policy ode_mlp / ode_dit, policies.ODEPolicy) keep their G1 port's choices
+@@ -101,8 +103,8 @@ if str(HERE.parent) not in sys.path:
+     sys.path.insert(0, str(HERE.parent))
+ 
+ from baselines.data import (CONTRACTS, ChunkDataset, FlashChunkDataset, LeRobotDataset,  # noqa: E402
+-                            augmentation_module, frame_cache, load_lowdim, parse_episodes, statistics,
+-                            unit_range_dims)
++                            augmentation_module, first_history_layout, first_history_start, frame_cache, load_lowdim,
++                            parse_episodes, statistics, unit_range_dims)
+ from baselines.flash import FLASH_DEFAULTS, FLASH_POLICY_FIELDS  # noqa: E402
+ from baselines.fm_dit_v2 import FM_DIT_V2_POLICY_FIELDS, UPSTREAM as FM_DIT_V2_UPSTREAM  # noqa: E402
+ from baselines.policies import ODE_POLICIES, POLICIES, POLICY_DEFAULTS, PolicyConfig, build_policy  # noqa: E402
+@@ -690,6 +692,15 @@ def main():
+         settings = dict(FLASH_DEFAULTS, **{k: json.loads(v) for k, v in (i.split('=', 1) for i in args.flash)})
+         if args.horizon is not None and args.horizon != settings['rows']:
+             raise SystemExit('FLASH: the output rows are --flash rows=N, not --horizon')
++        if settings['first_history'] == 'frame0' and settings['first_history_state'] is None:
++            # the episode-start history row (flash.py, owner 2026-11-29): its sources in the state, and the median
++            # frame-0 value of what no observation measures (the G1 token) over the training episodes
++            try:
++                layout = first_history_layout(contract, dataset.info['features'])
++            except ValueError as error:
++                raise SystemExit(f'FLASH first_history frame0: {error}')
++            settings.update(first_history_state=layout,
++                            first_history_value=first_history_start(lowdim, layout, train_pos))
+         base.update(FLASH_POLICY_FIELDS, horizon=int(settings['rows']), extra=dict(flash=settings))
+     elif args.flash:
+         raise SystemExit('--flash applies to --policy flash only')
+@@ -699,11 +710,12 @@ def main():
+     pcfg = PolicyConfig.from_dict({**base, 'backbone_weights': weights, **overrides})
+     aug_seed = seed if hb_aug else None  # every model: the seeded augmentation stream (REPRODUCIBILITY.md section 3)
+     if flash:
+-        from baselines.flash import FlashPolicy, flash_settings
++        from baselines.flash import FlashPolicy, first_history_source, flash_settings
+         fs = flash_settings(pcfg)
+         H_ext = fs['poly_prefix'] + fs['n_action'] + fs['poly_suffix'] + 2 * fs['fit_pad']
+         offsets = (np.arange(H_ext) - (fs['fit_pad'] + fs['poly_prefix'])) * fs['stride']
+-        kw = dict(offsets=offsets, stride=fs['stride'], n_history=fs['n_history'], rows=fs['rows'])
++        kw = dict(offsets=offsets, stride=fs['stride'], n_history=fs['n_history'], rows=fs['rows'],
++                  first=first_history_source(fs))
+         train_set = FlashChunkDataset(lowdim, frames, cameras, hw, train_pos,
+                                       body_dims=contract.body_dims if hb_aug else 0, aug_seed=aug_seed, **kw)
+         eval_set = FlashChunkDataset(lowdim, frames, cameras, hw, val_pos or train_pos, with_dense=True, **kw)

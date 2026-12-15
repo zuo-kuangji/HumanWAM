@@ -1,0 +1,2 @@
+a15 a15-hitting-nail 24893c37 a15-hitting-nail-cr-24893c3 h2 head chest a17-unscrew-bottle-cropped-v4-f710531 h2_sharpa 9000
+a19 a19-screw-bottle d5278b46 a19-screw-bottle-cr-d5278b4 h2 head chest a17-unscrew-bottle-cropped-v4-f710531 h2_sharpa 31000

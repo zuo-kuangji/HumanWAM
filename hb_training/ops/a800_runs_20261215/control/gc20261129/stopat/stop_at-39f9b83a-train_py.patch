@@ -1,0 +1,84 @@
+diff --git a/evaluation/baselines/train.py b/evaluation/baselines/train.py
+index bb5b697e..e15afeaf 100644
+--- a/evaluation/baselines/train.py
++++ b/evaluation/baselines/train.py
+@@ -55,7 +55,10 @@ Writes into --out: run.json (arguments), train_log.jsonl, checkpoints/step-NNNNN
+ format; owner 2026-11-27, every small model: 6 checkpoints spread evenly over the run's steps, each rounded to the
+ in-training MSE's 250-step grid, the last one at the end; save_points()), checkpoints/final -> the last one, and
+ train_state.pt (optimizer, schedule, EMA, step) that
+---resume continues from (an interrupted run: the same schedule, not a continuation). Each save also measures the EMA
++--resume continues from (an interrupted run: the same schedule, not a continuation). --stop-at TOTAL ends the run early
++at that total step (owner 2026-11-30, a fixed-step early stop): one extra checkpoint and train_state.pt there,
++stopped.json instead of complete.json; the learning-rate curve and the other save points stay those of --steps, so a
++later --resume without --stop-at continues the same run. Each save also measures the EMA
+ policy offline on fixed frames (held-out episodes with --val-episodes, else training frames): normalized-action MSE
+ overall and per action group.
+ 
+@@ -618,6 +621,11 @@ def main():
+     p.add_argument('--device', default='cuda:0')
+     p.add_argument('--no-amp', action='store_true')
+     p.add_argument('--resume', action='store_true', help='continue from <out>/train_state.pt')
++    p.add_argument('--stop-at', type=int, metavar='TOTAL_STEP',
++                   help='end the run at this TOTAL step (original + continuation steps; owner 2026-11-30): save a '
++                        'checkpoint and train_state.pt there and write stopped.json. The learning-rate curve and the '
++                        "other save points stay those of --steps (an early stop at a fixed step, not a shorter "
++                        'schedule); the run can be resumed later with the same arguments')
+     p.add_argument('--init-from', type=Path, metavar='CHECKPOINT',
+                    help='continuation of a finished run (HumanWAM hb_training/protocol.yaml interface.continuation: '
+                         'weights only): its checkpoint folder <run>/checkpoints/step-NNNNNN. Loads the raw policy and '
+@@ -877,6 +885,15 @@ def main():
+             print('HB_RESUME no random state in train_state.pt (written before 2026-11-27): the streams restart',
+                   flush=True)
+         print(json.dumps(dict(event='resumed', step=step0 + step, local_step=step)), flush=True)
++    stop_local = None
++    if args.stop_at is not None:  # owner 2026-11-30: a fixed-step early stop; the schedule stays that of --steps
++        stop_local = args.stop_at - step0
++        if not step < stop_local <= args.steps:
++            raise SystemExit(f'--stop-at {args.stop_at}: must lie after the current total step {step0 + step} and at or '
++                             f'before the end of the schedule {step0 + args.steps}')
++        save_at.add(stop_local)
++        print(json.dumps(dict(event='stop_at', step=args.stop_at, local_step=stop_local)), flush=True)
++    end = stop_local or args.steps
+ 
+     inloop = None
+     if args.inloop_task:
+@@ -904,7 +921,7 @@ def main():
+                     save_rule=(f'every {args.save_every} steps (exception)' if args.save_every else
+                                f'{SAVE_COUNT} checkpoints spread evenly over the steps on the {SAVE_GRID}-step grid '
+                                '(owner 2026-11-27)'),
+-                    protocol_exceptions=args.protocol_exception)
++                    protocol_exceptions=args.protocol_exception, stop_at=args.stop_at)
+     training.update(ema_schedule=defaults.get('ema_schedule', 'hb'),
+                     inloop=dict(task=args.inloop_task, code=str(args.inloop_code) if args.inloop_code else None,
+                                 every=int(os.environ.get('HB_INLOOP_EVERY', '250')) if args.inloop_task else 0,
+@@ -977,7 +994,7 @@ def main():
+         set_rng_state(resume_rng)
+     policy.train()
+     t0, data_s, acc = time.monotonic(), 0.0, {}
+-    while step < args.steps:
++    while step < end:
+         tick = time.monotonic()
+         for images, *labels in loader:
+             data_s += time.monotonic() - tick
+@@ -1009,10 +1026,20 @@ def main():
+                 policy.train()
+             if step in save_at:
+                 save(step)
+-            if step >= args.steps:
++            if step >= end:
+                 break
+             tick = time.monotonic()
+     log.close()
++    if stop_local is not None and step >= stop_local and step < args.steps:
++        (out / 'stopped.json').write_text(json.dumps(dict(
++            run=out.name, policy=args.policy, stopped_at=step0 + step, local_step=step, schedule_steps=args.steps,
++            schedule_total_steps=step0 + args.steps, reason='--stop-at (owner 2026-11-30: a fixed-step early stop; the '
++            'learning-rate curve is that of --steps, not rescheduled)', checkpoint=f'checkpoints/step-{step0 + step:06d}',
++            resumable='train_state.pt at this step: --resume with the same arguments (without --stop-at) continues',
++            code_commit=config['code_commit'], stopped_utc=datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')),
++            indent=1))
++        print(json.dumps(dict(event='stopped', step=step0 + step, checkpoint=str(out / 'checkpoints/final'))),
++              flush=True)
+     if step >= args.steps:  # as HumanWAM's launchers (e.g. fastwam_cont.sh): what the finished run is
+         c = continuation or {}
+         (out / 'complete.json').write_text(json.dumps(dict(

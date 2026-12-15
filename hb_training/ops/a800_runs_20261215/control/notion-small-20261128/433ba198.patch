@@ -1,0 +1,84 @@
+diff --git a/evaluation/baselines/train.py b/evaluation/baselines/train.py
+index d2cb20be..b113559a 100644
+--- a/evaluation/baselines/train.py
++++ b/evaluation/baselines/train.py
+@@ -75,6 +75,10 @@ count use the from-scratch peak and warm-up), --warmup = 5 % of --steps, then th
+ (checked). Checkpoints are named by the total step (e.g. a 12000-step run continued 2000 steps saves step-014000);
+ train_log, in-training MSE and the EMA decay also count the total steps; config.json training.continuation records
+ the source checkpoint (path, step, model.pt sha256, code commit) and the continuation's learning rate.
++Owner 2026-11-28: with --continuation-exception a g1_sonic_dfx6 run (measured hands) may be continued as g1_sonic_cmd
++(the commanded hands; same state, cameras and 76 values): the weights are loaded, then the state and action normalizers
++are re-fit on this run's data (its config.json stats). A source checkpoint written by the collaborator's own
++--init-from runs (028df1bb format: training.init_from.step) counts that parent step into the total.
+ """
+ from __future__ import annotations
+ 
+@@ -406,7 +410,7 @@ def save_points(steps: int, every=None) -> list:
+                    for k in range(1, SAVE_COUNT)} | {steps})
+ 
+ 
+-def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentation, train_episodes, out):
++def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentation, train_episodes, out, stats):
+     """--init-from (owner 2026-11-27: aligned with HumanWAM's continuation, hb_training/protocol.yaml
+     interface.continuation and fastwam_tools/hb_fastwam_cont.py): load only the weights of a finished run's checkpoint
+     into the freshly built policy (and EMA) before training; the optimizer and the schedule start new. The run it
+@@ -425,8 +429,15 @@ def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentati
+     problems = []
+     if not same_policy_config(before['policy'], pcfg.to_dict()):
+         problems.append('policy configuration')
++    hands_switch = False  # owner 2026-11-28: a measured-hand G1 run continued on the commanded hands
+     if before['contract'] != contract.to_dict(cameras):
+-        problems.append('contract / cameras')
++        saved_c, want_c = before['contract'], contract.to_dict(cameras)
++        same_io = all(saved_c.get(k) == want_c.get(k) for k in ('robot', 'cameras', 'state', 'state_dim', 'action_dim',
++                                                                 'action_space', 'body_dims'))
++        if (saved_c.get('name'), want_c['name']) == ('g1_sonic_dfx6', 'g1_sonic_cmd') and same_io                 and args.continuation_exception:
++            hands_switch = True
++        else:
++            problems.append('contract / cameras')
+     if list(before['image_hw']) != list(hw):
+         problems.append('image size')
+     if (before['training'].get('augmentation') or {}).get('version') != augmentation.get('version') \
+@@ -442,6 +453,10 @@ def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentati
+         raise SystemExit(f'--init-from: --lr {args.lr} must be below the original peak {original_lr} (the protocol: '
+                          f'0.3 x, i.e. {0.3 * original_lr:g})')
+     step0 = int(before['step'])
++    parent = (before['training'].get('init_from') or {}) if not before['training'].get('continuation') else {}
++    if isinstance(parent, dict) and parent.get('step') is not None:
++        # a checkpoint of the collaborator's own --init-from runs (028df1bb format): its 'step' counts that run only
++        step0 += int(parent['step'])
+     state_file = src.parent.parent / 'train_state.pt'
+     saved = torch.load(state_file, map_location='cpu', weights_only=False) if state_file.is_file() else None
+     total_saved = None  # the total step train_state.pt was written at (its 'step' counts the run's own steps)
+@@ -462,6 +477,10 @@ def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentati
+             ema.model.load_state_dict(payload['state_dict'], strict=True)
+         weights = (f'the saved {before.get("weights", "ema")} weights of {src.name} for the policy and its EMA '
+                    f'(no train_state.pt written at step {step0})')
++    if hands_switch:  # the action normalizer follows this run's (commanded-hand) data, as its config.json stats
++        policy.fit_normalizers(stats)
++        if ema is not None:
++            ema.model.fit_normalizers(stats)
+     policy.to(next(policy.parameters()).device)
+     record = dict(init_from=str(src), init_step=step0, init_weights=weights, init_model_sha256=file_sha256(src / 'model.pt'),
+                   init_code_commit=before.get('code_commit'), original_peak_lr=original_lr, peak_lr=args.lr,
+@@ -469,7 +488,10 @@ def init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentati
+                   warmup_ratio=round(args.warmup / max(1, args.steps), 6), more_steps=args.steps,
+                   total_steps=step0 + args.steps, optimizer='fresh AdamW (same groups, betas, weight decay)',
+                   schedule='fresh: warm-up then the policy\'s cosine over the continuation steps',
+-                  ema_decay_steps='total steps (the EMA keeps averaging as in the original run)')
++                  ema_decay_steps='total steps (the EMA keeps averaging as in the original run)',
++                  init_contract=before['contract'].get('name'),
++                  hands_switch=('measured -> commanded hands (owner 2026-11-28); state and action normalizers '
++                                're-fit on the data of this run') if hands_switch else None)
+     print(json.dumps(dict(event='continuation', **record)), flush=True)
+     return record, step0
+ 
+@@ -745,7 +767,7 @@ def main():
+     resume_rng = None
+     if args.init_from and not resuming:
+         continuation, step0 = init_continuation(args, policy, ema, pcfg, contract, cameras, hw, augmentation,
+-                                                episodes[:n_train], out)
++                                                episodes[:n_train], out, stats)
+         continuation['protocol'] = continuation_protocol
+     if resuming:
+         saved = torch.load(state_path, map_location='cpu', weights_only=False)
