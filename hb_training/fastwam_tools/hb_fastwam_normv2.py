@@ -11,8 +11,8 @@ Rules (G1 profile; state44 = body 29 + measured hands 6 + 6 + gravity 3, action7
 - hand and gravity dims whose training span (max - min) is < 0.02 are constants:
     state  -> min = max = training mean: FastWAM's normalizer then treats the dim as constant (span < 1e-4: scale 1,
               offset to the centre), so the input is the live value minus the training value, i.e. ~0, never amplified;
-    action -> min = mean - 5e-5, max = mean + 5e-5: the target is 0 and the decoded output is the training value
-              (model error divided by 2e4); if the dim is not exactly constant (span >= 1e-6; H2 only so far) +- 0.02 instead;
+    action -> min = mean - 1e-4, max = mean + 1e-4: the target is 0 and the decoded output is the training value
+              (model error divided by 1e4); if the dim is not exactly constant (span >= 1e-6; H2 only so far) +- 0.02 instead;
 - body joints and the SONIC motion token are untouched; FastWAM already clamps normalized values to +-5.
 Only global_min / global_max are changed (the run uses norm_default_mode min/max, use_stepwise_action_norm false);
 the changed statistics are what the run saves as dataset_stats.json, so the deployment adapter (FastWAM_HB) and the
@@ -22,6 +22,11 @@ H2 profiles (2026-12-12; state78 = body 31 + Sharpa 44 + gravity 3, action75 = b
 the same rules, the hand range is each Sharpa joint's URDF limit matched by joint name through the source dataset's
 meta/info.json (table copied from Humanoid_benchmark evaluation/baselines/norm_v2.py, URDF sha256 9b00c1df...).
 HB_FW_NORM=v1 keeps the old statistics.
+2026-12-15: the half width was 5e-5 until now. Around a command of 1.0, float32 makes 1 +- 5e-5 only 9.9957e-5 wide, below
+FastWAM's 1e-4 cutoff, so the dim was centred but not scaled: the target was still 0, but the model's output error was
+added to the idle hand's command at full size. With 1e-4 the width is 2e-4 and the rule works for every command in [0, 1].
+The training target is 0 either way, so a checkpoint trained before needs no retraining: widening these dims in its own
+dataset_stats.json to mean +- 1e-4 has the same effect at deployment.
 """
 import json
 import os
@@ -29,7 +34,7 @@ import os
 import numpy as np
 
 SPAN = 0.02
-ACT_HALF = 5e-5
+ACT_HALF = 1e-4  # half width of a constant command; see 2026-12-15 above
 SHARPA_JOINT_LIMITS = {
     'thumb_CMC_FE': (-0.1745, 1.9199),
     'thumb_CMC_AA': (-0.3491, 0.3491),
@@ -105,7 +110,7 @@ def apply(stats, dirs=()):
         L, lim = _h2(prof, dirs)
     else:
         raise SystemExit(f"hb_fastwam_normv2: unknown profile {prof}")
-    changes = {"rules": ("hands [0,1]" if lim is None else "hands Sharpa URDF limits") + "; hand/gravity span < 0.02 -> constant (state min=max=mean; action mean +- 5e-5)",
+    changes = {"rules": ("hands [0,1]" if lim is None else "hands Sharpa URDF limits") + "; hand/gravity span < 0.02 -> constant (state min=max=mean; action mean +- %g)" % ACT_HALF,
                "state": [], "action": []}
     for grp, hands, grav, dim in (("state", L["state_hands"], L["state_gravity"], L["sdim"]),
                                    ("action", L["action_hands"], (), L["adim"])):
@@ -119,7 +124,7 @@ def apply(stats, dirs=()):
             if span < SPAN:
                 v = float(mean[d])
                 # 2026-12-12: a command that moves a little (H2 Sharpa targets) keeps a half width of SPAN: the target stays
-                # inside +-1 (5e-5 would scale it to the +-5 clamp) and the decoded value within 0.02 rad of the mean
+                # inside +-1 (ACT_HALF would scale it to the +-5 clamp) and the decoded value within 0.02 rad of the mean
                 h = ACT_HALF if span < 1e-6 else SPAN
                 new = (v, v) if grp == "state" else (v - h, v + h)
                 why = "constant"
