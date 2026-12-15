@@ -1,0 +1,8 @@
+# task steps profile port save_steps(~60 %, ~80 %, last)   FastWAM on the six new 3-factor-trimmed tasks, short first (2026-12-12)
+# steps = ceil1000(40000 x mean frames / 544.33); 4 nodes x 8 x 16 = 512, seed 42, no accumulation, norm v2
+a12c 26000 g1 32201 16000,21000,26000
+a4c 29000 g1 32203 17000,23000,29000
+a28c 49000 g1 32205 29000,39000,49000
+a16t 57000 h2 32207 34000,46000,57000
+b17c 102000 g1 32209 61000,82000,102000
+a19t 111000 h2 32211 67000,89000,111000

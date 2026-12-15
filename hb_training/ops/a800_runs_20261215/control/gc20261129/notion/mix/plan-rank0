@@ -1,0 +1,39 @@
+note rank 0 reached the mix item after Psi-Zero B6 v7 freed the GPUs; work is appended here by hb训练部署
+psi0 a7v4pc 9000 30981 0 a7v4pc-r1
+psi0 a7v4pc 9000 30981 0 a7v4pc-r2
+psi0 a3v4pc 11000 30983 0 a3v4pc-r1
+psi0 b5c 16000 30985 0 b5c-r1
+psi0 basketv2c 20000 30987 0 basketv2c-r1
+psi0 a15v3 22000 30989 0 a15v3-r1
+small groot_a15v3_01 0
+small groot_c6v2_01 0
+small groot_c6v2_02 0
+note 2026-12-09 user: new 3-factor-trimmed tasks, GR00T first, then Psi-Zero (FastWAM later on 4 nodes)
+small groot9_a12c 0
+wait
+small groot9_a28c 0
+wait
+small groot9_a19t 0
+wait
+psi0 a12c 13000 30951 0 a12c-r1
+psi0 a28c 25000 30953 0 a28c-r1
+psi0 a19t 56000 30955 0 a19t-r1
+# 2026-12-12 user 12-09: FastWAM on every new task (4 nodes, fastwam_new12.sh; skip one before it starts: touch mix/fw12-<task>.skip)
+small groot_c6v2_03 0
+wait
+small fw12_a12c 0
+wait
+small groot_c6v2_04 0
+wait
+small fw12_a12c 0
+wait
+small fw12_a4c 0
+wait
+small fw12_a28c 0
+wait
+small fw12_a16t 0
+wait
+small fw12_b17c 0
+wait
+small fw12_a19t 0
+wait

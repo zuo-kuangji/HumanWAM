@@ -1,0 +1,34 @@
+small flash_a10v3c 0
+small flash_basketv2c 1
+small flash_a3v4pc 2
+small act_b8c 3
+small act_a18cr4 4
+wait
+psi0 b7gv3c 28000 30991 2 b7gv3c-r1
+psi0 b7gv3c 28000 30991 2 b7gv3c-r2
+psi0 b8c 23000 30971 2 b8c-r1
+psi0 a10v3c 32000 30973 2 a10v3c-r1
+psi0 c6v2 76000 30993 2 c6v2-r1
+note 2026-12-09 user: new 3-factor-trimmed tasks, GR00T first, then Psi-Zero (FastWAM later on 4 nodes)
+small groot9_a4c 0
+wait
+small groot9_a16t 0
+wait
+small groot9_b17c 0
+wait
+psi0 a4c 15000 30957 2 a4c-r1
+psi0 a16t 29000 30959 2 a16t-r1
+psi0 b17c 51000 30961 2 b17c-r1
+# 2026-12-12 user 12-09: FastWAM on every new task (4 nodes, fastwam_new12.sh; skip one before it starts: touch mix/fw12-<task>.skip)
+small fw12_a12c 0
+wait
+small fw12_a4c 0
+wait
+small fw12_a28c 0
+wait
+small fw12_a16t 0
+wait
+small fw12_b17c 0
+wait
+small fw12_a19t 0
+wait
