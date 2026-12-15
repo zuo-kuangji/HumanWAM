@@ -132,4 +132,7 @@ if __name__ == "__main__":
             hb_inloop_fastwam.install()
         except Exception as e:  # noqa: BLE001 - never block training
             print("HB_INLOOP fastwam install failed:", repr(e), flush=True)
+    if os.environ.get("HB_FW_SAVE_STEPS"):  # 2026-12-12: checkpoints at ~60 % / ~80 % / last + best after half (big-model rule)
+        import hb_fastwam_saves
+        hb_fastwam_saves.install()
     native.run_training(cfg)
