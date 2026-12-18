@@ -81,6 +81,9 @@ TASKS = {
     # 2026-12-18 night user: the XGrids side re-rendered through the evaluation renderer as the Kosmo side (the release
     # videos came from another renderer: glossy desk highlight), trimmed on one timeline with the Kosmo rows
     "a20xrt3": (P / "a20-xgrids-rr-trim3f-v1/data", None, "g1cmd"),
+    # its partner: the Kosmo re-render on the same common rows (51848 frames; v1 had the rows common with the release
+    # videos, 51905)
+    "a20krt3": (P / "a20-kosmo-rrfix-trim3f-v2/data", None, "g1cmd"),
     # 2026-11-17: B7 black clothes trimmed (HF b7-black-clothes-hamper @949da46, 107 ep; train = first 100, heldout 100-106)
     "b7t": (P / "b7-black-clothes-hamper-trim-949da46/data", 100, "g1"),
     # 2026-11-15 night: H2 cropped v2 (GR00T h32 relay item 71); head+chest only -> build_cache --cams head,chest
